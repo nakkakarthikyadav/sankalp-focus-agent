@@ -253,29 +253,45 @@ def translate_task_mayura(
 # ---------------------------------------------------------------------------
 
 
+TEXT_KEYS = {"content", "text", "markdown", "md", "transcript", "tables"}
+
+
 def _collect_text(value, bucket: list) -> None:
-    """Walk a results object and collect readable text."""
+    """Walk a results object and collect readable text.
+
+    Document AI returns pages of blocks: documents -> pages -> blocks -> text.
+    The SDK gives Pydantic models, so dump them first, then walk the dict.
+    """
     if value is None:
         return
     if isinstance(value, str):
         if value.strip():
             bucket.append(value.strip())
         return
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key in {"content", "text", "markdown", "md", "transcript"}:
-                _collect_text(item, bucket)
-            elif isinstance(item, (dict, list)):
-                _collect_text(item, bucket)
+    if isinstance(value, bytes):
         return
     if isinstance(value, (list, tuple)):
         for item in value:
             _collect_text(item, bucket)
         return
-    # Pydantic models from the SDK.
-    for field in ("content", "text", "markdown", "documents"):
-        if hasattr(value, field):
-            _collect_text(getattr(value, field), bucket)
+
+    dump = getattr(value, "model_dump", None)
+    if callable(dump):
+        try:
+            _collect_text(dump(), bucket)
+            return
+        except Exception:
+            pass
+
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in TEXT_KEYS:
+                _collect_text(item, bucket)
+            elif isinstance(item, (dict, list, tuple)):
+                _collect_text(item, bucket)
+            elif callable(getattr(item, "model_dump", None)):
+                _collect_text(item, bucket)
+        return
 
 
 def parse_assignment_doc(file_path: str) -> str:
