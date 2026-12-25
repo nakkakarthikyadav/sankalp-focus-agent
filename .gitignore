@@ -9,3 +9,5 @@ venv/
 # Temporary audio
 *.ogg
 *.wav
+
+.venv/
