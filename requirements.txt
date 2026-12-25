@@ -1,0 +1,4 @@
+sarvamai
+python-telegram-bot
+python-dotenv
+pyautogui
