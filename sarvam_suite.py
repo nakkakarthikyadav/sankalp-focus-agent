@@ -1,0 +1,507 @@
+"""Sarvam AI feature suite for the Voice-to-Action Laptop Focus Agent.
+
+Six helpers built on the official `sarvamai` SDK:
+
+1. fast_triage_prism        - quick 3-way triage of incoming text
+2. speak_checkin_bulbul     - expressive voice check-in as a .wav file
+3. translate_task_mayura    - translate task text to an Indian language
+4. parse_assignment_doc     - read a PDF/image and pull out deadlines and tasks
+5. dictate_study_note       - transcribe dictation into a formatted .md note
+6. generate_study_podcast_script - two-speaker audio briefing from study text
+
+All file output goes to Documents\\SankalpNotes.
+Set SARVAM_API_KEY in .env before you call any function.
+"""
+
+import base64
+import io
+import os
+import time
+import wave
+from datetime import datetime
+
+from dotenv import load_dotenv
+from sarvamai import SarvamAI
+
+load_dotenv()
+
+SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
+
+# The client is created only when a key exists, so a missing key does not
+# break imports. Call `client` through `get_client()`.
+client = SarvamAI(api_subscription_key=SARVAM_API_KEY) if SARVAM_API_KEY else None
+
+TRIAGE_LABELS = ("URGENT_TASK", "DISTRACTION_EXCUSE", "STUDY_QUERY")
+
+NOTES_DIR = os.path.join(os.path.expanduser("~"), "Documents", "SankalpNotes")
+
+# Bulbul accepts a short text per request. Longer text is split and joined.
+TTS_CHUNK_CHARS = 450
+
+DOC_TERMINAL_STATES = {"completed", "partially_completed", "failed", "cancelled"}
+DOC_POLL_SECONDS = 3
+DOC_TIMEOUT_SECONDS = 180
+
+
+class SarvamSuiteError(RuntimeError):
+    """Raised when a Sarvam suite call cannot finish."""
+
+
+def get_client() -> SarvamAI:
+    """Return the Sarvam client, or raise a clear error if the key is missing."""
+    if client is None:
+        raise SarvamSuiteError(
+            "SARVAM_API_KEY is not set. Copy .env.example to .env and add your key."
+        )
+    return client
+
+
+def ensure_notes_dir() -> str:
+    """Create Documents\\SankalpNotes if needed and return the path."""
+    os.makedirs(NOTES_DIR, exist_ok=True)
+    return NOTES_DIR
+
+
+# ---------------------------------------------------------------------------
+# 1. Fast triage with Sarvam Prism
+# ---------------------------------------------------------------------------
+
+
+def fast_triage_prism(user_text: str) -> str:
+    """Classify text as URGENT_TASK, DISTRACTION_EXCUSE, or STUDY_QUERY.
+
+    Sarvam Prism is a decision model, not a chat model. The SDK route is
+    `client.decisions.create`. If that call fails, this falls back to a
+    Sarvam-105B chat call with the same labels.
+
+    Returns one of the labels in TRIAGE_LABELS.
+    """
+    text = (user_text or "").strip()
+    if not text:
+        raise SarvamSuiteError("fast_triage_prism needs some text to classify.")
+
+    try:
+        response = get_client().decisions.create(
+            model="sarvam-prism",
+            state=text,
+            questions={
+                "triage": {
+                    "type": "choice",
+                    "instructions": "Pick the label that best fits this message.",
+                    "criteria": {
+                        "URGENT_TASK": "A real task with a deadline or real pressure.",
+                        "DISTRACTION_EXCUSE": "An excuse to delay, scroll, or game instead of work.",
+                        "STUDY_QUERY": "A question about study material or a plan.",
+                    },
+                }
+            },
+        )
+        label = response.answers["triage"].choice
+        if label in TRIAGE_LABELS:
+            return label
+    except Exception:
+        # Prism may be unavailable on the current plan. Use chat as a backup.
+        pass
+
+    return _triage_with_chat(text)
+
+
+def _triage_with_chat(text: str) -> str:
+    """Backup triage through Sarvam-105B chat completions."""
+    prompt = (
+        "Classify the message below. Answer with one label only: "
+        "URGENT_TASK, DISTRACTION_EXCUSE, or STUDY_QUERY. No other words."
+    )
+    try:
+        response = get_client().chat.completions(
+            model="sarvam-105b",
+            messages=[
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": text},
+            ],
+            temperature=0.0,
+            max_tokens=10,
+        )
+        answer = (response.choices[0].message.content or "").strip().upper()
+    except Exception as exc:
+        raise SarvamSuiteError(f"Triage failed: {exc}") from exc
+
+    for label in TRIAGE_LABELS:
+        if label in answer:
+            return label
+    return "STUDY_QUERY"
+
+
+# ---------------------------------------------------------------------------
+# 2. Voice check-in with Bulbul
+# ---------------------------------------------------------------------------
+
+
+def speak_checkin_bulbul(text: str, target_lang: str = "te-IN") -> str:
+    """Make a spoken check-in and return the path of the .wav file.
+
+    Uses `client.text_to_speech.convert` with bulbul:v4-flash.
+    The SDK parameter for the language is `language_code`.
+    """
+    spoken = (text or "").strip()
+    if not spoken:
+        raise SarvamSuiteError("speak_checkin_bulbul needs some text to speak.")
+
+    folder = ensure_notes_dir()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_path = os.path.join(folder, f"checkin_{stamp}.wav")
+
+    try:
+        _synthesize_wav(spoken, target_lang, out_path)
+    except Exception as exc:
+        raise SarvamSuiteError(f"Bulbul voice check-in failed: {exc}") from exc
+
+    return out_path
+
+
+def _decode_audio(response) -> bytes:
+    """Decode the first base64 audio clip in a Bulbul response."""
+    audios = getattr(response, "audios", None) or []
+    if not audios:
+        raise SarvamSuiteError("Bulbul returned no audio.")
+    return base64.b64decode(audios[0])
+
+
+def _split_for_tts(text: str, limit: int = TTS_CHUNK_CHARS) -> list:
+    """Split text into small pieces on sentence ends, then on spaces."""
+    pieces = []
+    remaining = text.strip()
+    while len(remaining) > limit:
+        window = remaining[:limit]
+        cut = max(window.rfind(". "), window.rfind("? "), window.rfind("! "))
+        if cut == -1:
+            cut = window.rfind(" ")
+        if cut == -1:
+            cut = limit
+        pieces.append(remaining[: cut + 1].strip())
+        remaining = remaining[cut + 1 :].strip()
+    if remaining:
+        pieces.append(remaining)
+    return pieces
+
+
+def _synthesize_wav(text: str, language_code: str, out_path: str) -> str:
+    """Synthesize text to one .wav file, joining chunks when text is long."""
+    chunks = _split_for_tts(text)
+    params = None
+    frames = []
+
+    for chunk in chunks:
+        response = get_client().text_to_speech.convert(
+            text=chunk,
+            language_code=language_code,
+            model="bulbul:v4-flash",
+            output_audio_codec="wav",
+        )
+        raw = _decode_audio(response)
+        with wave.open(io.BytesIO(raw), "rb") as wav_in:
+            if params is None:
+                params = wav_in.getparams()
+            frames.append(wav_in.readframes(wav_in.getnframes()))
+
+    if params is None:
+        raise SarvamSuiteError("No audio data to write.")
+
+    with wave.open(out_path, "wb") as wav_out:
+        wav_out.setparams(params)
+        for chunk_frames in frames:
+            wav_out.writeframes(chunk_frames)
+
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# 3. Translation with Mayura
+# ---------------------------------------------------------------------------
+
+
+def translate_task_mayura(
+    text: str, source_lang: str = "en-IN", target_lang: str = "te-IN"
+) -> str:
+    """Translate task text into the user's preferred Indian language.
+
+    Uses `client.text.translate` with model mayura:v1.
+    Returns the translated text.
+    """
+    body = (text or "").strip()
+    if not body:
+        raise SarvamSuiteError("translate_task_mayura needs some text to translate.")
+
+    try:
+        response = get_client().text.translate(
+            input=body,
+            source_language_code=source_lang,
+            target_language_code=target_lang,
+            model="mayura:v1",
+        )
+    except Exception as exc:
+        raise SarvamSuiteError(f"Mayura translation failed: {exc}") from exc
+
+    translated = (getattr(response, "translated_text", "") or "").strip()
+    if not translated:
+        raise SarvamSuiteError("Mayura returned an empty translation.")
+    return translated
+
+
+# ---------------------------------------------------------------------------
+# 4. Assignment parsing with Document Intelligence
+# ---------------------------------------------------------------------------
+
+
+def _collect_text(value, bucket: list) -> None:
+    """Walk a results object and collect readable text."""
+    if value is None:
+        return
+    if isinstance(value, str):
+        if value.strip():
+            bucket.append(value.strip())
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in {"content", "text", "markdown", "md", "transcript"}:
+                _collect_text(item, bucket)
+            elif isinstance(item, (dict, list)):
+                _collect_text(item, bucket)
+        return
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_text(item, bucket)
+        return
+    # Pydantic models from the SDK.
+    for field in ("content", "text", "markdown", "documents"):
+        if hasattr(value, field):
+            _collect_text(getattr(value, field), bucket)
+
+
+def parse_assignment_doc(file_path: str) -> str:
+    """Read an assignment PDF or image and list deadlines, topics, and tasks.
+
+    Uses `client.doc_ai.parse` (Document Intelligence vision OCR) to get text,
+    then Sarvam-105B to pick out deadlines, syllabus topics, and action items.
+
+    Fallback: for plain .txt or .md files, the text is read directly and sent
+    to the chat model, if the vision job fails.
+    """
+    if not file_path or not os.path.exists(file_path):
+        raise SarvamSuiteError(f"File not found: {file_path}")
+
+    text = ""
+    try:
+        text = _parse_document_text(file_path)
+    except Exception as exc:
+        text = _read_plain_text_fallback(file_path)
+        if not text:
+            raise SarvamSuiteError(f"Document parsing failed: {exc}") from exc
+
+    if not text.strip():
+        raise SarvamSuiteError("No readable text found in the document.")
+
+    return _summarise_assignment(text)
+
+
+def _parse_document_text(file_path: str) -> str:
+    """Run a Document Intelligence parse job and return the text."""
+    name = os.path.basename(file_path)
+    ext = os.path.splitext(file_path)[1].lower()
+    mime = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }.get(ext, "application/octet-stream")
+
+    with open(file_path, "rb") as doc:
+        job = get_client().doc_ai.parse(
+            file=[(name, doc, mime)],
+            output_format="json",
+        )
+
+    job_id = job.job_id
+    deadline = time.time() + DOC_TIMEOUT_SECONDS
+    status = ""
+    while time.time() < deadline:
+        state = get_client().doc_ai.get_status(job_id)
+        status = (state.status or "").lower()
+        if status in DOC_TERMINAL_STATES:
+            break
+        time.sleep(DOC_POLL_SECONDS)
+
+    if status not in {"completed", "partially_completed"}:
+        raise SarvamSuiteError(f"Document job ended with status: {status or 'timeout'}")
+
+    results = get_client().doc_ai.get_results(job_id)
+    bucket = []
+    _collect_text(results, bucket)
+    return "\n\n".join(dict.fromkeys(bucket))
+
+
+def _read_plain_text_fallback(file_path: str) -> str:
+    """Read plain text files directly when the vision job is not available."""
+    if not file_path.lower().endswith((".txt", ".md")):
+        return ""
+    try:
+        with open(file_path, "r", encoding="utf-8", errors="ignore") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def _summarise_assignment(text: str) -> str:
+    """Ask Sarvam-105B for deadlines, topics, and action items."""
+    prompt = (
+        "You read assignment documents for a student. From the document text, "
+        "list:\n1. Deadlines (with dates if present)\n2. Syllabus topics\n"
+        "3. Action items\nBe short and clear. Use markdown lists."
+    )
+    try:
+        response = get_client().chat.completions(
+            model="sarvam-105b",
+            messages=[
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": text[:12000]},
+            ],
+            temperature=0.2,
+        )
+        summary = (response.choices[0].message.content or "").strip()
+    except Exception as exc:
+        raise SarvamSuiteError(f"Assignment summary failed: {exc}") from exc
+
+    if not summary:
+        raise SarvamSuiteError("The model returned an empty assignment summary.")
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# 5. Study dictation to markdown
+# ---------------------------------------------------------------------------
+
+
+def dictate_study_note(audio_path: str, title: str = "StudyNote") -> str:
+    """Transcribe an audio file and save a formatted .md note.
+
+    Uses `client.speech_to_text.transcribe` with saaras:v4.
+    Returns the path of the saved markdown file.
+    """
+    if not audio_path or not os.path.exists(audio_path):
+        raise SarvamSuiteError(f"Audio file not found: {audio_path}")
+
+    try:
+        with open(audio_path, "rb") as audio_file:
+            response = get_client().speech_to_text.transcribe(
+                file=audio_file,
+                model="saaras:v4",
+                mode="transcribe",
+            )
+    except Exception as exc:
+        raise SarvamSuiteError(f"Dictation transcription failed: {exc}") from exc
+
+    transcript = (getattr(response, "transcript", "") or "").strip()
+    if not transcript:
+        raise SarvamSuiteError("The transcript is empty. Please speak closer to the mic.")
+
+    language = getattr(response, "language_code", "") or "unknown"
+    folder = ensure_notes_dir()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    safe_title = "".join(c for c in title if c.isalnum() or c in " -_").strip() or "StudyNote"
+    out_path = os.path.join(folder, f"{safe_title}_{stamp}.md")
+
+    body = (
+        f"# {title}\n\n"
+        f"- Date: {datetime.now().strftime('%d %b %Y, %H:%M')}\n"
+        f"- Audio file: {os.path.basename(audio_path)}\n"
+        f"- Language: {language}\n\n"
+        f"## Transcript\n\n{transcript}\n\n"
+        f"## To review\n\n- [ ] Re-read this note today.\n- [ ] Make 3 flash cards from it.\n"
+    )
+
+    with open(out_path, "w", encoding="utf-8") as note:
+        note.write(body)
+
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# 6. Study podcast script and audio briefing
+# ---------------------------------------------------------------------------
+
+
+def generate_study_podcast_script(topic_text: str) -> str:
+    """Turn dense study text into a short two-speaker audio briefing.
+
+    Steps:
+    1. Sarvam-105B writes a short script between "Aarav" and "Meera".
+    2. Bulbul (v4-flash) speaks the script.
+
+    Saves the script (.md) and the audio (.wav) in Documents\\SankalpNotes.
+    Returns the path of the audio file.
+    """
+    source = (topic_text or "").strip()
+    if not source:
+        raise SarvamSuiteError("generate_study_podcast_script needs study text.")
+
+    script = _write_podcast_script(source)
+
+    folder = ensure_notes_dir()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    script_path = os.path.join(folder, f"podcast_script_{stamp}.md")
+    audio_path = os.path.join(folder, f"podcast_{stamp}.wav")
+
+    with open(script_path, "w", encoding="utf-8") as handle:
+        handle.write(f"# Study podcast script\n\n{script}\n")
+
+    spoken = _script_to_speech(script)
+    try:
+        _synthesize_wav(spoken, "en-IN", audio_path)
+    except Exception as exc:
+        raise SarvamSuiteError(f"Podcast audio failed: {exc}") from exc
+
+    return audio_path
+
+
+def _write_podcast_script(source: str) -> str:
+    """Ask Sarvam-105B for a two-speaker educational script."""
+    prompt = (
+        "You write short study podcasts for a student. Turn the study text into "
+        "a friendly conversation between two speakers, Aarav and Meera. "
+        "Use about 10 to 14 turns. Each line must start with 'Aarav:' or 'Meera:'. "
+        "Keep it simple, accurate, and under 350 words. No headings, no notes."
+    )
+    try:
+        response = get_client().chat.completions(
+            model="sarvam-105b",
+            messages=[
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": source[:12000]},
+            ],
+            temperature=0.4,
+        )
+        script = (response.choices[0].message.content or "").strip()
+    except Exception as exc:
+        raise SarvamSuiteError(f"Podcast script failed: {exc}") from exc
+
+    if not script:
+        raise SarvamSuiteError("The model returned an empty podcast script.")
+    return script
+
+
+def _script_to_speech(script: str) -> str:
+    """Remove speaker labels so Bulbul reads only the words."""
+    lines = []
+    for line in script.splitlines():
+        clean = line.strip()
+        if not clean or clean.startswith("#"):
+            continue
+        for speaker in ("Aarav:", "Meera:"):
+            if clean.startswith(speaker):
+                clean = clean[len(speaker) :].strip()
+                break
+        if clean:
+            lines.append(clean)
+    return " ".join(lines)

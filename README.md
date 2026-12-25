@@ -1,8 +1,8 @@
-# Voice-to-Action Laptop Focus Agent
+# SankalpFocus - Voice-to-Action Laptop Focus Agent
 
 A Telegram bot that turns your voice into action on your Windows laptop.
 You say "Focus on physics for 30 minutes" or "Close this tab".
-The bot opens VS Code, closes Discord and Steam, and gives you a short push back.
+The bot opens VS Code, closes Discord and Steam, and sends a Telugu voice check-in.
 
 Built for the **Sarvam Year-End Hackathon**.
 Track: **Resolution 05 - Stop Procrastinating**.
@@ -14,77 +14,115 @@ Track: **Resolution 05 - Stop Procrastinating**.
 You sit down to study. Then Discord opens. Then a browser tab opens.
 Thirty minutes are gone. The friction is small, but it is enough.
 
-This agent removes the friction. It takes one short voice note and does the boring part:
-it starts the work and stops the distraction.
+SankalpFocus removes the friction. One voice note starts the work and stops the distraction.
+It also reads your assignment PDFs, translates them, and makes short audio notes you can listen to.
 
 ---
 
-## What it does
+## Architecture
 
-| You say (text or voice) | What happens |
-| --- | --- |
-| "Focus on maths for 30 minutes" | VS Code opens. Discord and Steam close. |
-| "Close this tab" | The active browser tab closes. |
-| "Open my study folder" | Your Documents folder opens in Explorer. |
-| Anything else | A short motivating reply in your language or code-mix. |
+Every message follows the same path:
 
-You can speak in English, Hindi, or a mix of both.
-
----
-
-## How it uses Sarvam AI
-
-The project uses two Sarvam models, one after the other.
-
-**1. Saaras Speech-to-Text (`saaras:v4`)**
-
-You send a Telegram voice note. The bot downloads the `.ogg` file to a temp file.
-It sends the audio to `client.speech_to_text.transcribe` and gets the transcript back.
-The temp file is deleted in a `finally` block, so no audio stays on disk.
-
-**2. Sarvam-105B Chat Completions**
-
-The bot sends the transcript, or your text, to `client.chat.completions`.
-A system prompt makes the model answer with one JSON object only:
-
-```json
-{
-  "action": "start_focus",
-  "task_name": "Maths revision",
-  "minutes": 30,
-  "reply": "Chalo, 30 minutes deep focus. Phone door."
-}
+```
+Telegram message (text, voice, PDF or photo)
+        |
+        v
+User ID lock  ->  other users get no reply
+        |
+        v
+Sarvam Prism triage  (URGENT_TASK / DISTRACTION_EXCUSE / STUDY_QUERY)
+        |
+        v
+Saaras v4 speech-to-text  (voice notes only)
+        |
+        v
+Sarvam 105B action router  ->  strict JSON plan
+        |
+        v
+Allowlisted local action  ->  VS Code, taskkill, Ctrl+W, Explorer
+        |
+        v
+Telegram reply  +  optional Bulbul voice check-in
 ```
 
-The model picks one action from a fixed list: `start_focus`, `close_tab`, `open_folder`, or `chat`.
-It also writes the `reply` in the same language you used.
+### The 8 Sarvam AI products in SankalpFocus
 
-**Fallback:** Sarvam has deprecated the old `sarvam-m` model.
-`bot.py` has one constant, `CHAT_MODEL`, set to `sarvam-m`.
-If a chat call fails, change that line to `sarvam-105b`.
+| # | Product | Model or API | What it does in SankalpFocus | Code |
+| --- | --- | --- | --- | --- |
+| 1 | Saaras v4 | `speech_to_text.transcribe` | Turns your Telegram voice note into text | `bot.py`, `sarvam_suite.py` |
+| 2 | Sarvam 105B | `chat.completions` | Reads the message and returns the JSON action plan | `bot.py` |
+| 3 | Sarvam Prism | `decisions.create` | Fast 3-way triage before the router: urgent task, excuse, or study query | `sarvam_suite.py` |
+| 4 | Bulbul v4 Flash | `text_to_speech.convert` | Speaks the check-in when a focus block starts | `sarvam_suite.py` |
+| 5 | Document AI | `doc_ai.parse` | Reads uploaded assignment PDFs and photos, then finds deadlines and topics | `sarvam_suite.py` |
+| 6 | Mayura Translate | `text.translate` | Translates task text and replies into Telugu or another Indian language | `sarvam_suite.py` |
+| 7 | Dictate Mode | Saaras v4 + local Markdown writer | Saves long study dictation as a dated `.md` note in `Documents\SankalpNotes` | `sarvam_suite.py` |
+| 8 | Content Studio audio briefs | Sarvam 105B + Bulbul v4 Flash | Writes a two-speaker podcast script and speaks it as an audio briefing | `sarvam_suite.py` |
+
+Prism is a decision model, not a chat model. It returns a label with a confidence score, so there is no text to parse.
+If Prism is not available on your plan, the code falls back to a Sarvam 105B chat call with the same three labels.
+
+Bulbul and the podcast use `.wav` output. Telegram voice notes prefer OGG/Opus, so the bot tries `reply_voice` first and falls back to `reply_audio`.
 
 ---
 
-## Safety guardrails
+## Telegram commands
 
-The agent can control your laptop, so it has two hard limits.
+| Command or input | What happens |
+| --- | --- |
+| `/start` | Welcome message with the command list |
+| Text: "Focus on maths for 30 minutes" | Prism triage, 105B router, VS Code opens, Discord and Steam close, voice check-in |
+| Text: "Close this tab" | The active browser tab closes |
+| Text: "Open my study folder" | Documents opens in Explorer |
+| Voice note | Saaras v4 transcribes, then the same action path runs |
+| `/translate <text>` | Mayura translates the text to Telugu |
+| `/autotranslate` | Toggles automatic translation of incoming text |
+| `/dictate` | Toggles dictate mode: each voice note becomes a Markdown note |
+| Voice note with caption `#dictate` | Saves that one voice note as a note, without changing the mode |
+| `/podcast <topic>` | Makes a two-speaker audio briefing and sends the audio |
+| PDF or photo upload | Document AI reads it, 105B lists deadlines, buttons offer a focus session |
+
+After a document summary, the bot shows three buttons: **Focus 25 min**, **Focus 45 min**, and **Not now**.
+A button starts focus mode and sends a voice check-in.
+
+---
+
+## Safety guardrails (local Windows execution)
+
+This bot can control your laptop. It has these hard limits.
 
 **1. Telegram User ID lock**
 
 `ALLOWED_USER_ID` is the only Telegram account the bot answers.
 Every handler checks `update.effective_user.id == int(ALLOWED_USER_ID)` before it does anything.
-Other users get no reply at all. There is no admin panel, no sign-up, and no open door.
+This includes the button callback. Other users get no reply, no error, and no hint that the bot exists.
 
 **2. Allowlisted local actions**
 
 The model cannot run shell commands. It can only name one action from the list in `actions.py`:
 
-- `start_focus_mode(task_name, minutes)` calls `subprocess.Popen(["code"])` and `taskkill /F /IM Discord.exe` and `taskkill /F /IM Steam.exe`. If a program is not running, the error is ignored.
-- `close_distraction_tab()` calls `pyautogui.hotkey("ctrl", "w")` one time.
-- `open_study_folder(folder_path=None)` calls `subprocess.Popen(["explorer", ...])`.
+| Function | What it runs |
+| --- | --- |
+| `start_focus_mode(task, minutes)` | `subprocess.Popen(["code"])`, then `taskkill /F /IM Discord.exe` and `taskkill /F /IM Steam.exe` |
+| `close_distraction_tab()` | `pyautogui.hotkey("ctrl", "w")`, one time |
+| `open_study_folder(path=None)` | `subprocess.Popen(["explorer", ...])`, default is `Documents` |
 
-The bot parses the JSON safely, then forces the action back into this list.
-If the model sends anything else, the action becomes `chat`, which only replies.
+The bot parses the model JSON safely, then forces the action back into this list.
+If the model sends anything else, the action becomes `chat`, which only replies with text.
+
+**3. Missing programs do not stop the run**
+
+`taskkill` errors are read, not raised. If Discord is not running, focus mode still starts.
+If VS Code is not on the PATH, the status message says so and the rest continues.
+
+**4. Audio files are temporary**
+
+Telegram voice notes are downloaded to a temp file, transcribed, then deleted in a `finally` block.
+`.gitignore` also blocks `.env`, `*.ogg`, and `*.wav` from git.
+
+**5. No silent data changes**
+
+The bot writes only two kinds of files: note and podcast files in `Documents\SankalpNotes`.
+It does not change your documents, settings, or accounts.
 
 ---
 
@@ -92,7 +130,8 @@ If the model sends anything else, the action becomes `chat`, which only replies.
 
 ```
 .
-├── bot.py              # Telegram bot, Sarvam STT and chat, action dispatch
+├── bot.py              # Telegram bot, triage, router, commands, handlers
+├── sarvam_suite.py     # The six Sarvam AI features
 ├── actions.py          # Allowlisted Windows automation functions
 ├── requirements.txt    # Python packages
 ├── .env.example        # Required settings, as placeholders
@@ -110,6 +149,7 @@ If the model sends anything else, the action becomes `chat`, which only replies.
 - Python 3.10 or newer
 - VS Code on your PATH, so the `code` command works
 - A Telegram account
+- A Sarvam API key with access to the models above
 
 ### 2. Install the packages
 
@@ -120,8 +160,6 @@ pip install -r requirements.txt
 ```
 
 ### 3. Add your settings
-
-Copy the example file and fill in your values:
 
 ```bash
 copy .env.example .env
@@ -153,20 +191,19 @@ Open your bot in Telegram, press **Start**, then send a text message or a voice 
 
 **Day 1 - Core voice and text laptop control**
 Telegram bot with an async Application builder. User ID lock on every handler.
-Saaras speech-to-text for voice notes. Sarvam-105B chat completions with a strict JSON plan.
+Saaras speech-to-text for voice notes. Sarvam 105B plan with a strict JSON format.
 Allowlisted actions: start focus, close tab, open folder.
 
 **Day 2 - Bulbul TTS voice check-ins**
-Use Sarvam Bulbul text-to-speech to send a short voice message when a focus block starts and when it ends.
-The bot asks "How is it going?" in your language. You answer with a voice note, and it updates the plan.
+Bulbul v4 Flash sends a short voice message when a focus block starts.
+It asks "How is it going?" in your language, and you answer with a voice note.
 
-**Day 3 - Sarvam Vision assignment PDF parsing**
-Use Sarvam Vision to read an assignment PDF you send to the bot.
-The bot pulls out deadlines and topics, then suggests a focus schedule for the week.
+**Day 3 - Document AI assignment parsing**
+Document AI reads an assignment PDF or photo you send to the bot.
+The bot pulls out deadlines and topics, then offers a focus session.
 
-**Day 4 - Focus timer and progress log**
-Real timers, not just a message. The bot checks in during the block and logs focus minutes to a local file.
-A simple `/week` command shows your total.
+**Day 4 - Prism triage, Mayura translate, dictate and podcast**
+SankalpFocus adds fast triage, translation to Indian languages, hands-free Markdown notes, and audio briefings.
 
 **Day 5 - Polish and demo**
 Better prompts for Indian language code-mix. Error handling and rate limits.
@@ -176,7 +213,9 @@ Record the demo video and finish the submission.
 
 ## Limits today
 
-- The `minutes` value is in the reply only. There is no real timer yet. That is Day 4.
+- The `minutes` value is in the message only. There is no real timer yet.
 - `taskkill` closes Discord and Steam fully. Unsaved work in those apps will be lost.
 - `close_distraction_tab` sends one Ctrl+W to the active window. Make the browser the active window first.
-- Speech-to-text works best on clips under 30 seconds. Send shorter voice notes.
+- Saaras v4 works best on clips under 30 seconds. Send shorter voice notes.
+- Document AI runs as a job. A long PDF can take up to about a minute.
+- Prism needs a plan that includes it. The chat fallback keeps triage working without it.
