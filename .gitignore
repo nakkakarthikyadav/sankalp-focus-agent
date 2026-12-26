@@ -11,3 +11,6 @@ venv/
 *.wav
 
 .venv/
+
+# Local database
+*.db
