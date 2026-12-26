@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+import wave
 from datetime import timedelta
 
 from dotenv import load_dotenv
@@ -192,11 +193,28 @@ def run_action(plan: dict) -> str:
     return ""
 
 
+def voice_seconds(wav_path: str):
+    """Return the length of a .wav file in seconds, or None.
+
+    Telegram shows 0:00 for a .wav voice note without a length, so the length
+    is sent with the file.
+    """
+    try:
+        with wave.open(wav_path, "rb") as wav_file:
+            rate = wav_file.getframerate() or 1
+            return max(1, round(wav_file.getnframes() / rate))
+    except Exception:
+        return None
+
+
 async def send_voice_note(bot, chat_id: int, wav_path: str, caption: str) -> None:
     """Send a .wav as a voice note. Fall back to audio, then to text."""
+    duration = voice_seconds(wav_path)
     try:
         with open(wav_path, "rb") as audio:
-            await bot.send_voice(chat_id=chat_id, voice=audio, caption=caption[:950])
+            await bot.send_voice(
+                chat_id=chat_id, voice=audio, caption=caption[:950], duration=duration
+            )
         return
     except Exception:
         pass

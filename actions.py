@@ -1,6 +1,7 @@
 """Safe, allowlisted Windows automation actions."""
 
 import os
+import shutil
 import subprocess
 
 import pyautogui
@@ -9,13 +10,40 @@ import pyautogui
 DISTRACTION_PROCESSES = ("Discord.exe", "Steam.exe")
 
 
+def _vscode_command():
+    """Return a command that starts VS Code on Windows, or None.
+
+    `code` on PATH is often a shell script, so Python cannot run it directly.
+    Try the usual Code.exe paths first, then the .cmd launcher.
+    """
+    local = os.environ.get("LOCALAPPDATA", "")
+    program_files = os.environ.get("PROGRAMFILES", "")
+    candidates = [
+        os.path.join(local, "Programs", "Microsoft VS Code", "Code.exe"),
+        os.path.join(program_files, "Microsoft VS Code", "Code.exe"),
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            return [path], False
+
+    launcher = shutil.which("code.cmd") or shutil.which("code")
+    if launcher:
+        # A .cmd file needs cmd.exe to start it.
+        return [launcher], True
+    return None, False
+
+
 def start_focus_mode(task_name: str, minutes: int) -> str:
     """Open VS Code and close known distraction programs."""
+    command, needs_shell = _vscode_command()
     try:
-        subprocess.Popen(["code"], shell=False)
-        code_status = "VS Code opened"
-    except FileNotFoundError:
-        code_status = "VS Code not found on PATH"
+        if command is None:
+            code_status = "VS Code not found on this computer"
+        else:
+            subprocess.Popen(command, shell=needs_shell)
+            code_status = "VS Code opened"
+    except OSError:
+        code_status = "VS Code could not start"
 
     closed = []
     for process in DISTRACTION_PROCESSES:
