@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+from datetime import timedelta
 
 from dotenv import load_dotenv
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -20,6 +21,7 @@ from telegram.ext import (
 from sarvamai import SarvamAI
 
 import actions
+import db
 import sarvam_suite as suite
 
 load_dotenv()
@@ -95,7 +97,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/autotranslate - toggle automatic translation of replies\n"
         "/dictate - toggle dictate mode: voice notes become Markdown notes\n"
         "/podcast <topic> - get a short audio study briefing\n"
-        "Send a PDF or photo of an assignment - I read it and offer a focus session.\n\n"
+        "/stats - today's focus minutes, completed sessions, and deadlines\n"
+        "/call - start a voice call with the focus coach\n"
+        "/endcall - stop the voice call\n"
+        "Send a PDF or photo of an assignment - I read it, save the deadlines, "
+        "and offer a focus session.\n\n"
         "Caption a voice note with #dictate to save it as a note once."
     )
 
@@ -186,38 +192,115 @@ def run_action(plan: dict) -> str:
     return ""
 
 
-async def send_voice_note(message, wav_path: str, caption: str) -> None:
-    """Send a .wav as a voice note. Fall back to audio if Telegram refuses it."""
+async def send_voice_note(bot, chat_id: int, wav_path: str, caption: str) -> None:
+    """Send a .wav as a voice note. Fall back to audio, then to text."""
     try:
         with open(wav_path, "rb") as audio:
-            await message.reply_voice(voice=audio, caption=caption[:950])
+            await bot.send_voice(chat_id=chat_id, voice=audio, caption=caption[:950])
         return
     except Exception:
         pass
 
     try:
         with open(wav_path, "rb") as audio:
-            await message.reply_audio(audio=audio, caption=caption[:950])
+            await bot.send_audio(chat_id=chat_id, audio=audio, caption=caption[:950])
     except Exception:
-        await message.reply_text(caption[:950])
+        await bot.send_message(chat_id=chat_id, text=caption[:950])
 
 
-async def run_focus(update: Update, task: str, minutes: int, plan_reply: str) -> None:
-    """Start focus mode, then send a text and a voice check-in."""
-    result = await asyncio.to_thread(actions.start_focus_mode, task, minutes)
-    lines = [plan_reply, result]
-    await update.effective_message.reply_text("\n\n".join(lines))
-
-    checkin = (
+def checkin_text(task: str, minutes: int) -> str:
+    """Short Telugu and English check-in line for a starting session."""
+    return (
         f"Chalo {task}! {minutes} minutes focus. Phone pakkana pettu, "
         f"notifications off. Nuvvu cheyagalavu!"
     )
+
+
+def schedule_checkin(context, chat_id: int, task: str, minutes: int, session_id: int):
+    """Schedule the end-of-session timer. Return the job, or None."""
+    if context.job_queue is None:
+        return None
+    return context.job_queue.run_once(
+        focus_timer_job,
+        when=timedelta(minutes=minutes),
+        chat_id=chat_id,
+        name=f"focus-{session_id}",
+        data={"task": task, "minutes": minutes, "session_id": session_id},
+    )
+
+
+async def begin_focus(context, chat_id: int, task: str, minutes: int) -> dict:
+    """Start focus mode, save the session, and schedule the timer."""
+    result = await asyncio.to_thread(actions.start_focus_mode, task, minutes)
+    session_id = await asyncio.to_thread(db.log_focus_session, task, minutes)
+    job = schedule_checkin(context, chat_id, task, minutes, session_id)
+
+    context.user_data["last_task"] = task
+    context.user_data["last_minutes"] = minutes
+
+    return {"result": result, "session_id": session_id, "timer_set": job is not None}
+
+
+async def focus_timer_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Timer callback: ask if the task is done, by text and by voice."""
+    job = context.job
+    data = (job.data if job else None) or {}
+    task = data.get("task", "study")
+    minutes = data.get("minutes", 25)
+    chat_id = job.chat_id if job else None
+
+    keyboard = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("Done", callback_data="timer:done"),
+                InlineKeyboardButton("10 more min", callback_data="timer:10"),
+            ]
+        ]
+    )
+    text = (
+        f"Time up! {minutes} minutes on \"{task}\" are done.\n\n"
+        f"Did you finish it? Nuvvu task finish chesava?\n"
+        "Press Done when it is finished."
+    )
+    try:
+        await context.bot.send_message(chat_id=chat_id, text=text, reply_markup=keyboard)
+    except Exception:
+        pass
+
+    spoken = (
+        f"Time up! {minutes} minutes ayipoyayi. Did you finish {task}? "
+        f"Finished aithe Done nokkandi. Nuvvu cheyagalavu!"
+    )
     try:
         audio_path = await asyncio.to_thread(
-            suite.speak_checkin_bulbul, checkin, CHECKIN_LANG
+            suite.speak_checkin_bulbul, spoken, CHECKIN_LANG
+        )
+        await send_voice_note(context.bot, chat_id, audio_path, f"Time up: {task}")
+    except Exception:
+        # The text reminder already went out.
+        pass
+
+
+async def run_focus(update: Update, context, task: str, minutes: int, plan_reply: str) -> None:
+    """Start focus mode, save the session, and send text and voice check-ins."""
+    message = update.effective_message
+    info = await begin_focus(context, message.chat_id, task, minutes)
+
+    timer_line = (
+        f"I will check in after {minutes} minutes."
+        if info["timer_set"]
+        else "Timer is not available. Please watch the clock."
+    )
+    lines = [plan_reply, info["result"], timer_line]
+    await message.reply_text("\n\n".join(lines))
+
+    try:
+        audio_path = await asyncio.to_thread(
+            suite.speak_checkin_bulbul, checkin_text(task, minutes), CHECKIN_LANG
         )
         await send_voice_note(
-            update.effective_message,
+            context.bot,
+            message.chat_id,
             audio_path,
             f"Voice check-in: {task}, {minutes} min",
         )
@@ -226,11 +309,12 @@ async def run_focus(update: Update, task: str, minutes: int, plan_reply: str) ->
         pass
 
 
-async def reply_with_plan(update: Update, plan: dict) -> None:
+async def reply_with_plan(update: Update, context, plan: dict) -> None:
     """Run the plan and reply. Also send a voice check-in for focus."""
     if plan["action"] == "start_focus":
         await run_focus(
             update,
+            context,
             plan["task_name"] or "study",
             plan["minutes"],
             plan["reply"],
@@ -266,7 +350,11 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if plan["action"] == "start_focus":
         await run_focus(
-            update, plan["task_name"] or "study", plan["minutes"], plan["reply"]
+            update,
+            context,
+            plan["task_name"] or "study",
+            plan["minutes"],
+            plan["reply"],
         )
     else:
         result = await asyncio.to_thread(run_action, plan)
@@ -310,6 +398,16 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tmp:
             tmp_path = tmp.name
         await telegram_file.download_to_drive(tmp_path)
+
+        if context.user_data.get("call"):
+            transcript = await asyncio.to_thread(suite.transcribe_audio, tmp_path)
+            if not transcript:
+                await update.message.reply_text(
+                    "I did not hear words. Please send the voice note again."
+                )
+                return
+            await handle_call_turn(update, context, transcript)
+            return
 
         if dictate_mode or dictate_once:
             title = caption.replace("#dictate", "").strip() or "StudyNote"
@@ -512,20 +610,144 @@ async def focus_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         minutes = 25
 
     task = context.user_data.get("pending_task", "assignment")
-    result = actions.start_focus_mode(task, minutes)
-    await query.edit_message_text(f"Focus mode: {task}, {minutes} min.\n\n{result}")
-
-    checkin = (
-        f"Chalo {task}! {minutes} minutes focus. Phone pakkana pettu, "
-        f"notifications off. Nuvvu cheyagalavu!"
+    info = await begin_focus(context, query.message.chat_id, task, minutes)
+    await query.edit_message_text(
+        f"Focus mode: {task}, {minutes} min.\n\n{info['result']}\n\n"
+        f"I will check in after {minutes} minutes."
     )
+
     try:
         audio_path = await asyncio.to_thread(
-            suite.speak_checkin_bulbul, checkin, CHECKIN_LANG
+            suite.speak_checkin_bulbul, checkin_text(task, minutes), CHECKIN_LANG
         )
-        await send_voice_note(query.message, audio_path, f"Check-in: {task}")
+        await send_voice_note(
+            context.bot, query.message.chat_id, audio_path, f"Check-in: {task}"
+        )
     except Exception:
         pass
+
+
+async def timer_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle the Done and 10-more-minutes buttons from the timer check-in."""
+    query = update.callback_query
+    if not is_allowed(update):
+        if query:
+            await query.answer()
+        return
+
+    await query.answer()
+    data = query.data or ""
+
+    if data == "timer:done":
+        done = await asyncio.to_thread(db.complete_latest_session)
+        if done:
+            await query.edit_message_text("Session marked done. Great work!")
+        else:
+            await query.edit_message_text("There is no active session to close.")
+        return
+
+    task = context.user_data.get("last_task", "study")
+    info = await begin_focus(context, query.message.chat_id, task, 10)
+    await query.edit_message_text(
+        f"10 more minutes on \"{task}\".\n\n{info['result']}"
+    )
+
+
+async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show today's focus minutes, completed sessions, and saved deadlines."""
+    if not is_allowed(update):
+        return
+
+    stats = await asyncio.to_thread(db.get_today_stats)
+    await update.message.reply_text(
+        "Today so far:\n"
+        f"- Focus minutes: {stats['focus_minutes']}\n"
+        f"- Completed sessions: {stats['sessions_completed']}\n"
+        f"- Saved deadlines: {stats['active_deadlines']}"
+    )
+
+
+CALL_GREETING = (
+    "Hello! Focus coach ikkada. Ee roju enti pani cheyali? "
+    "Cheppu, manam kalisi start cheddam."
+)
+
+
+async def call_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Start the voice call mode with the focus coach."""
+    if not is_allowed(update):
+        return
+
+    context.user_data["call"] = True
+    context.user_data["call_history"] = []
+    await update.message.reply_text(
+        "Voice call mode is on. Send voice notes and I will talk back.\n"
+        "We will pick one task, then your focus session starts.\n"
+        "Send /endcall to stop."
+    )
+
+    try:
+        audio_path = await asyncio.to_thread(
+            suite.speak_checkin_bulbul, CALL_GREETING, CHECKIN_LANG
+        )
+        await send_voice_note(
+            context.bot, update.message.chat_id, audio_path, "Focus coach"
+        )
+    except Exception:
+        await update.message.reply_text(CALL_GREETING)
+
+
+async def endcall_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Stop the voice call mode."""
+    if not is_allowed(update):
+        return
+
+    context.user_data["call"] = False
+    context.user_data["call_history"] = []
+    await update.message.reply_text("Call ended. Send /call to start again.")
+
+
+async def handle_call_turn(update: Update, context, transcript: str) -> None:
+    """One voice turn of the call mode."""
+    history = context.user_data.get("call_history") or []
+
+    try:
+        plan = await asyncio.to_thread(suite.call_coach_reply, history, transcript)
+    except Exception:
+        await update.message.reply_text(
+            "The coach could not answer just now. Please try again."
+        )
+        return
+
+    context.user_data["call_history"] = (
+        history
+        + [
+            {"role": "user", "content": transcript},
+            {"role": "assistant", "content": plan["reply"]},
+        ]
+    )[-12:]
+
+    await update.message.reply_text(f"Heard: {transcript}\n\nCoach: {plan['reply']}")
+    try:
+        audio_path = await asyncio.to_thread(
+            suite.speak_checkin_bulbul, plan["reply"], CHECKIN_LANG
+        )
+        await send_voice_note(
+            context.bot, update.message.chat_id, audio_path, "Focus coach"
+        )
+    except Exception:
+        pass
+
+    if plan["start_focus"]:
+        context.user_data["call"] = False
+        context.user_data["call_history"] = []
+        await run_focus(
+            update,
+            context,
+            plan["task_name"],
+            plan["minutes"],
+            "Call finished. Let's start your focus session.",
+        )
 
 
 def main() -> None:
@@ -540,7 +762,11 @@ def main() -> None:
     app.add_handler(CommandHandler("autotranslate", autotranslate_command))
     app.add_handler(CommandHandler("dictate", dictate_command))
     app.add_handler(CommandHandler("podcast", podcast_command))
+    app.add_handler(CommandHandler("stats", stats_command))
+    app.add_handler(CommandHandler("call", call_command))
+    app.add_handler(CommandHandler("endcall", endcall_command))
     app.add_handler(CallbackQueryHandler(focus_callback, pattern=r"^focus:"))
+    app.add_handler(CallbackQueryHandler(timer_callback, pattern=r"^timer:"))
     app.add_handler(MessageHandler(filters.VOICE, handle_voice))
     app.add_handler(
         MessageHandler(filters.Document.ALL | filters.PHOTO, handle_document)

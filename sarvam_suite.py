@@ -8,6 +8,9 @@ Six helpers built on the official `sarvamai` SDK:
 4. parse_assignment_doc     - read a PDF/image and pull out deadlines and tasks
 5. dictate_study_note       - transcribe dictation into a formatted .md note
 6. generate_study_podcast_script - two-speaker audio briefing from study text
+7. extract_deadlines        - pull deadlines out of a summary and save them
+8. transcribe_audio         - speech to text, used by the voice call mode
+9. call_coach_reply         - one turn of the voice focus coach conversation
 
 All file output goes to Documents\\SankalpNotes.
 Set SARVAM_API_KEY in .env before you call any function.
@@ -15,6 +18,7 @@ Set SARVAM_API_KEY in .env before you call any function.
 
 import base64
 import io
+import json
 import os
 import time
 import wave
@@ -22,6 +26,8 @@ from datetime import datetime
 
 from dotenv import load_dotenv
 from sarvamai import SarvamAI
+
+import db
 
 load_dotenv()
 
@@ -317,7 +323,9 @@ def parse_assignment_doc(file_path: str) -> str:
     if not text.strip():
         raise SarvamSuiteError("No readable text found in the document.")
 
-    return _summarise_assignment(text)
+    summary = _summarise_assignment(text)
+    _save_deadlines(summary)
+    return summary
 
 
 def _parse_document_text(file_path: str) -> str:
@@ -521,3 +529,188 @@ def _script_to_speech(script: str) -> str:
         if clean:
             lines.append(clean)
     return " ".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# 7. Deadline extraction into the local database
+# ---------------------------------------------------------------------------
+
+DEADLINE_PROMPT = (
+    "From this assignment summary, list the real deadlines as a JSON list. "
+    'Each item must be {"title": "short task name", "due_info": "date or time text"}. '
+    "Use [] if there is no deadline. Answer with JSON only, no other words."
+)
+
+
+def _parse_json(value: str):
+    """Parse a JSON object or list from model text. Return None on failure."""
+    cleaned = (value or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`").strip()
+        if cleaned.lower().startswith("json"):
+            cleaned = cleaned[4:].strip()
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+    for opener, closer in (("[", "]"), ("{", "}")):
+        first = cleaned.find(opener)
+        last = cleaned.rfind(closer)
+        if first != -1 and last > first:
+            try:
+                return json.loads(cleaned[first : last + 1])
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+def extract_deadlines(summary: str) -> list:
+    """List deadlines from an assignment summary.
+
+    Returns a list of dicts with "title" and "due_info". At most 5 items.
+    """
+    body = (summary or "").strip()
+    if not body:
+        return []
+
+    try:
+        response = get_client().chat.completions(
+            model="sarvam-105b",
+            messages=[
+                {"role": "system", "content": DEADLINE_PROMPT},
+                {"role": "user", "content": body[:8000]},
+            ],
+            temperature=0.0,
+        )
+        content = (response.choices[0].message.content or "").strip()
+    except Exception as exc:
+        raise SarvamSuiteError(f"Deadline extraction failed: {exc}") from exc
+
+    data = _parse_json(content)
+    if not isinstance(data, list):
+        return []
+
+    items = []
+    for entry in data[:5]:
+        if not isinstance(entry, dict):
+            continue
+        title = str(entry.get("title") or "").strip()
+        if not title:
+            continue
+        items.append(
+            {"title": title[:120], "due_info": str(entry.get("due_info") or "").strip()[:120]}
+        )
+    return items
+
+
+def _save_deadlines(summary: str) -> list:
+    """Save the deadlines in a summary to the database. Return saved ids."""
+    saved = []
+    try:
+        items = extract_deadlines(summary)
+    except Exception:
+        return saved
+
+    for item in items:
+        try:
+            saved.append(db.save_deadline(item["title"], item["due_info"]))
+        except Exception:
+            continue
+    return saved
+
+
+# ---------------------------------------------------------------------------
+# 8. Transcription helper for the voice call mode
+# ---------------------------------------------------------------------------
+
+
+def transcribe_audio(audio_path: str) -> str:
+    """Transcribe an audio file with Saaras and return the text."""
+    if not audio_path or not os.path.exists(audio_path):
+        raise SarvamSuiteError(f"Audio file not found: {audio_path}")
+
+    try:
+        with open(audio_path, "rb") as audio_file:
+            response = get_client().speech_to_text.transcribe(
+                file=audio_file,
+                model="saaras:v4",
+                mode="transcribe",
+            )
+    except Exception as exc:
+        raise SarvamSuiteError(f"Transcription failed: {exc}") from exc
+
+    return (getattr(response, "transcript", "") or "").strip()
+
+
+# ---------------------------------------------------------------------------
+# 9. Voice focus coach for the call mode
+# ---------------------------------------------------------------------------
+
+CALL_COACH_PROMPT = """You are a friendly focus coach on a voice call with a student.
+The student speaks Telugu, English, or a mix of both.
+Speak back in simple Telugu mixed with English, like a real phone call.
+Keep every reply to 1 or 2 short sentences.
+Your goal: help the student pick one clear task and a focus duration.
+Ask short questions. Do not lecture. Do not use headings or lists.
+
+Answer with one JSON object only, with these keys:
+- "reply": the words you say back
+- "start_focus": true only when the student clearly agrees to a task and a duration
+- On your first reply, always ask one short confirming question and set "start_focus" false
+- "task_name": the agreed task, "" if not agreed yet
+- "minutes": agreed focus minutes, default 25
+
+Example:
+{"reply": "Super! Physics revision, 25 minutes. Ready ah?", "start_focus": true, "task_name": "Physics revision", "minutes": 25}
+"""
+
+
+def call_coach_reply(history: list, user_text: str) -> dict:
+    """Run one turn of the voice call and return the coach reply.
+
+    `history` is a list of {"role": "user"|"assistant", "content": str}.
+    Returns {"reply", "start_focus", "task_name", "minutes"}.
+    """
+    spoken = (user_text or "").strip()
+    if not spoken:
+        raise SarvamSuiteError("call_coach_reply needs some text to answer.")
+
+    messages = [{"role": "system", "content": CALL_COACH_PROMPT}]
+    for item in (history or [])[-10:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
+            messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": spoken})
+
+    try:
+        response = get_client().chat.completions(
+            model="sarvam-105b",
+            messages=messages,
+            temperature=0.4,
+        )
+        content = (response.choices[0].message.content or "").strip()
+    except Exception as exc:
+        raise SarvamSuiteError(f"Call reply failed: {exc}") from exc
+
+    data = _parse_json(content)
+    if not isinstance(data, dict):
+        data = {"reply": content}
+
+    reply = str(data.get("reply") or "").strip() or "Cheppu, enti pani cheyali?"
+    task_name = str(data.get("task_name") or "").strip() or "study"
+    try:
+        minutes = int(data.get("minutes", 25))
+    except (TypeError, ValueError):
+        minutes = 25
+    if minutes <= 0:
+        minutes = 25
+
+    return {
+        "reply": reply,
+        "start_focus": bool(data.get("start_focus")),
+        "task_name": task_name,
+        "minutes": minutes,
+    }
