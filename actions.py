@@ -33,8 +33,44 @@ def _vscode_command():
     return None, False
 
 
+def _pause_media() -> bool:
+    """Press the play/pause key so any background video or music stops."""
+    try:
+        pyautogui.press("playpause")
+        return True
+    except Exception:
+        return False
+
+
+def _minimize_windows() -> bool:
+    """Minimize every window with Win+D so the desktop is clear."""
+    try:
+        pyautogui.hotkey("win", "d")
+        return True
+    except Exception:
+        return False
+
+
+def _close_processes() -> list:
+    """Force close the allowlisted distraction programs."""
+    closed = []
+    for process in DISTRACTION_PROCESSES:
+        result = subprocess.run(
+            ["taskkill", "/F", "/IM", process],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            closed.append(process)
+    return closed
+
+
 def start_focus_mode(task_name: str, minutes: int) -> str:
-    """Open VS Code and close known distraction programs."""
+    """Pause media, close distractions, minimize windows, then open VS Code."""
+    paused = _pause_media()
+    closed = _close_processes()
+    minimized = _minimize_windows()
+
     command, needs_shell = _vscode_command()
     try:
         if command is None:
@@ -45,22 +81,21 @@ def start_focus_mode(task_name: str, minutes: int) -> str:
     except OSError:
         code_status = "VS Code could not start"
 
-    closed = []
-    for process in DISTRACTION_PROCESSES:
-        result = subprocess.run(
-            ["taskkill", "/F", "/IM", process],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0:
-            closed.append(process)
-
     if closed:
         close_status = "closed: " + ", ".join(closed)
     else:
         close_status = "no distraction programs were running"
 
-    return f"Focus mode on '{task_name}' for {minutes} min. {code_status}. {close_status}."
+    media_status = (
+        "Paused background media & minimized distractions"
+        if paused and minimized
+        else "Background media or window control did not work"
+    )
+
+    return (
+        f"Focus mode on '{task_name}' for {minutes} min. "
+        f"{media_status}. {code_status}. {close_status}."
+    )
 
 
 def close_distraction_tab() -> str:
