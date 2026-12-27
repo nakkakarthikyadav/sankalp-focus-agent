@@ -124,6 +124,11 @@ def _pause_media() -> str:
     the same key starts playback when everything is paused.
     """
     result = _run_media_script("pause")
+    if result == "NOTPLAYING":
+        # A player can report its state late, so look once more before we
+        # tell the user that nothing was playing.
+        time.sleep(0.8)
+        result = _run_media_script("pause")
     if result == "PAUSED":
         return "paused"
     if result == "NOTPLAYING":
