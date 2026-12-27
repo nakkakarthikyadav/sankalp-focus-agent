@@ -4,14 +4,17 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 
 import pyautogui
 
 # Programs that focus mode is allowed to close.
 DISTRACTION_PROCESSES = ("Discord.exe", "Steam.exe")
 
-# Windows media state reader. It prints PLAYING only when a player is running.
+# Windows media helper. It pauses the media sessions directly and reports
+# what happened, so focus mode does not depend on a keyboard media key.
 _MEDIA_STATE_SCRIPT = r'''
+param([string]$Mode = "pause")
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
   $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
@@ -22,14 +25,23 @@ function Await($op, $type) {
   $task.Wait(-1) | Out-Null
   $task.Result
 }
+function Get-Playing($mgr) {
+  @($mgr.GetSessions() | Where-Object { $_.GetPlaybackInfo().PlaybackStatus -eq 'Playing' })
+}
 try {
   [void][Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
   $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-  $playing = $false
-  foreach ($s in $mgr.GetSessions()) {
-    if ($s.GetPlaybackInfo().PlaybackStatus -eq 'Playing') { $playing = $true }
+  $playing = Get-Playing $mgr
+  if ($Mode -eq "state") {
+    if ($playing.Count -gt 0) { "PLAYING" } else { "NOTPLAYING" }
+    exit 0
   }
-  if ($playing) { "PLAYING" } else { "NOTPLAYING" }
+  if ($playing.Count -eq 0) { "NOTPLAYING"; exit 0 }
+  foreach ($s in $playing) {
+    try { [void](Await ($s.TryPauseAsync()) ([bool])) } catch { }
+  }
+  Start-Sleep -Milliseconds 500
+  if ((Get-Playing $mgr).Count -eq 0) { "PAUSED" } else { "STILLPLAYING" }
 } catch {
   "UNKNOWN"
 }
@@ -70,11 +82,11 @@ def _vscode_command():
     return None, False
 
 
-def _media_is_playing() -> bool:
-    """Return True when a media player on this computer is playing."""
+def _run_media_script(mode: str) -> str:
+    """Run the media helper and return the word it prints."""
     script = _media_state_script_path()
     if not script:
-        return False
+        return "UNKNOWN"
     try:
         result = subprocess.run(
             [
@@ -84,27 +96,47 @@ def _media_is_playing() -> bool:
                 "Bypass",
                 "-File",
                 script,
+                "-Mode",
+                mode,
             ],
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=25,
         )
-        return "PLAYING" in result.stdout
     except Exception:
-        return False
+        return "UNKNOWN"
+    for word in ("STILLPLAYING", "NOTPLAYING", "UNKNOWN", "PAUSED", "PLAYING"):
+        if word in result.stdout:
+            return word
+    return "UNKNOWN"
+
+
+def _media_is_playing() -> bool:
+    """Return True when a media player on this computer is playing."""
+    return _run_media_script("state") == "PLAYING"
 
 
 def _pause_media() -> str:
     """Pause playing media. Return 'paused', 'idle' or 'failed'.
 
-    The key is only pressed when a player is playing, because the same key
-    starts playback when everything is paused.
+    The player is asked to pause through the Windows media session first.
+    The media key is only pressed when the player is still playing, because
+    the same key starts playback when everything is paused.
     """
-    if not _media_is_playing():
+    result = _run_media_script("pause")
+    if result == "PAUSED":
+        return "paused"
+    if result == "NOTPLAYING":
         return "idle"
+    if result != "STILLPLAYING":
+        return "failed"
+
     try:
         pyautogui.press("playpause")
     except Exception:
+        return "failed"
+    time.sleep(1.5)
+    if _media_is_playing():
         return "failed"
     return "paused"
 
