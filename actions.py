@@ -3,11 +3,48 @@
 import os
 import shutil
 import subprocess
+import tempfile
 
 import pyautogui
 
 # Programs that focus mode is allowed to close.
 DISTRACTION_PROCESSES = ("Discord.exe", "Steam.exe")
+
+# Windows media state reader. It prints PLAYING only when a player is running.
+_MEDIA_STATE_SCRIPT = r'''
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+  $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+})[0]
+function Await($op, $type) {
+  $task = $asTask.MakeGenericMethod($type).Invoke($null, @($op))
+  $task.Wait(-1) | Out-Null
+  $task.Result
+}
+try {
+  [void][Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+  $playing = $false
+  foreach ($s in $mgr.GetSessions()) {
+    if ($s.GetPlaybackInfo().PlaybackStatus -eq 'Playing') { $playing = $true }
+  }
+  if ($playing) { "PLAYING" } else { "NOTPLAYING" }
+} catch {
+  "UNKNOWN"
+}
+'''
+
+
+def _media_state_script_path():
+    """Write the PowerShell helper to a temp file and return its path."""
+    path = os.path.join(tempfile.gettempdir(), "sankalp_media_state.ps1")
+    try:
+        with open(path, "w", encoding="utf-8") as script:
+            script.write(_MEDIA_STATE_SCRIPT)
+    except OSError:
+        return None
+    return path
 
 
 def _vscode_command():
@@ -33,13 +70,43 @@ def _vscode_command():
     return None, False
 
 
-def _pause_media() -> bool:
-    """Press the play/pause key so any background video or music stops."""
+def _media_is_playing() -> bool:
+    """Return True when a media player on this computer is playing."""
+    script = _media_state_script_path()
+    if not script:
+        return False
     try:
-        pyautogui.press("playpause")
-        return True
+        result = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        return "PLAYING" in result.stdout
     except Exception:
         return False
+
+
+def _pause_media() -> str:
+    """Pause playing media. Return 'paused', 'idle' or 'failed'.
+
+    The key is only pressed when a player is playing, because the same key
+    starts playback when everything is paused.
+    """
+    if not _media_is_playing():
+        return "idle"
+    try:
+        pyautogui.press("playpause")
+    except Exception:
+        return "failed"
+    return "paused"
 
 
 def _minimize_windows() -> bool:
@@ -67,7 +134,7 @@ def _close_processes() -> list:
 
 def start_focus_mode(task_name: str, minutes: int) -> str:
     """Pause media, close distractions, minimize windows, then open VS Code."""
-    paused = _pause_media()
+    media = _pause_media()
     closed = _close_processes()
     minimized = _minimize_windows()
 
@@ -86,11 +153,12 @@ def start_focus_mode(task_name: str, minutes: int) -> str:
     else:
         close_status = "no distraction programs were running"
 
-    media_status = (
-        "Paused background media & minimized distractions"
-        if paused and minimized
-        else "Background media or window control did not work"
-    )
+    if media == "failed" or not minimized:
+        media_status = "Background media or window control did not work"
+    elif media == "idle":
+        media_status = "No background media was playing; minimized distractions"
+    else:
+        media_status = "Paused background media & minimized distractions"
 
     return (
         f"Focus mode on '{task_name}' for {minutes} min. "
