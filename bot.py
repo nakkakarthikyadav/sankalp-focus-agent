@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import re
 import tempfile
@@ -39,6 +40,8 @@ CHECKIN_LANG = "te-IN"
 TRANSLATE_TARGET = "te-IN"
 
 _client = None
+
+logger = logging.getLogger("sankalp")
 
 
 def get_client() -> SarvamAI:
@@ -107,9 +110,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
-def extract_json(text: str) -> dict:
+def extract_json(text) -> dict:
     """Parse a JSON object from model output. Raise ValueError if impossible."""
-    cleaned = text.strip()
+    # Sarvam-105B sometimes returns no text at all.
+    cleaned = text.strip() if isinstance(text, str) else ""
+    if not cleaned:
+        raise ValueError("Model returned no text")
     # Remove markdown code fences if the model adds them.
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)
@@ -165,19 +171,90 @@ async def triage_text(user_text: str) -> str:
 
 
 async def ask_sarvam(user_text: str, triage_label: str = "UNKNOWN") -> dict:
-    """Send the text and the triage hint to Sarvam chat and return the plan."""
+    """Send the text and the triage hint to Sarvam chat and return the plan.
+
+    The call is tried twice, because Sarvam-105B sometimes sends back an empty
+    answer or a network error. A clear error is raised if both tries fail.
+    """
     payload = f"Triage hint: {triage_label}\nUser message: {user_text}"
-    response = await asyncio.to_thread(
-        get_client().chat.completions,
-        model=CHAT_MODEL,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": payload},
-        ],
-        temperature=0.2,
+    last_error = None
+    for attempt in range(2):
+        try:
+            response = await asyncio.to_thread(
+                get_client().chat.completions,
+                model=CHAT_MODEL,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": payload},
+                ],
+                temperature=0.2,
+            )
+            choices = getattr(response, "choices", None) or []
+            if not choices:
+                raise ValueError("Sarvam chat returned no choices")
+            content = getattr(choices[0].message, "content", None)
+            return normalize_plan(extract_json(content))
+        except Exception as exc:
+            last_error = exc
+            if attempt == 0:
+                await asyncio.sleep(1)
+    raise RuntimeError(f"Sarvam chat failed: {last_error}") from last_error
+
+
+def fallback_plan(user_text: str) -> dict:
+    """Build a safe plan without the model, so a voice command still works."""
+    text = " ".join((user_text or "").split())
+    lower = text.lower()
+
+    if "tab" in lower and ("close" in lower or "band" in lower):
+        return {
+            "action": "close_tab",
+            "task_name": "",
+            "minutes": 25,
+            "reply": "Closing the active tab.",
+        }
+    if "folder" in lower and "open" in lower:
+        return {
+            "action": "open_folder",
+            "task_name": "",
+            "minutes": 25,
+            "reply": "Opening your study folder.",
+        }
+
+    minutes = 25
+    match = re.search(r"(\d{1,3})\s*(?:min\b|mins\b|minute)", lower)
+    if match:
+        minutes = max(1, min(180, int(match.group(1))))
+
+    # Take the task after "on" first, then after "for" or "about".
+    match = re.search(r"\bon\s+(.+)$", text, re.IGNORECASE)
+    if match is None:
+        match = re.search(r"\b(?:for|about)\s+(.+)$", text, re.IGNORECASE)
+    task = match.group(1) if match else text
+    task = re.sub(r"\b\d{1,3}\s*(?:min|mins|minute|minutes)\b", " ", task, flags=re.IGNORECASE)
+    task = re.sub(
+        r"\b(?:please|lock me|lock|start|focus|on|for|me|my)\b", " ", task, flags=re.IGNORECASE
     )
-    content = response.choices[0].message.content
-    return normalize_plan(extract_json(content))
+    task = " ".join(task.split()).strip(" .,!-:")
+    if not task:
+        task = "study"
+
+    return {
+        "action": "start_focus",
+        "task_name": task[:60],
+        "minutes": minutes,
+        "reply": f"Chalo, {minutes} minutes deep focus on {task}.",
+    }
+
+
+async def plan_for_text(user_text: str) -> dict:
+    """Ask Sarvam for a plan. Use a local rule if the model fails."""
+    label = await triage_text(user_text)
+    try:
+        return await ask_sarvam(user_text, label)
+    except Exception:
+        logger.exception("Sarvam plan failed, using the local plan")
+        return fallback_plan(user_text)
 
 
 def run_action(plan: dict) -> str:
@@ -356,15 +433,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not user_text:
         return
 
-    label = await triage_text(user_text)
-
-    try:
-        plan = await ask_sarvam(user_text, label)
-    except Exception:
-        await update.message.reply_text(
-            "Sorry, I could not read that. Please try again."
-        )
-        return
+    plan = await plan_for_text(user_text)
 
     if plan["action"] == "start_focus":
         await run_focus(
@@ -452,10 +521,10 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
         await update.message.reply_text(f"Heard: {transcript}")
 
-        label = await triage_text(transcript)
-        plan = await ask_sarvam(transcript, label)
-        await reply_with_plan(update, plan)
+        plan = await plan_for_text(transcript)
+        await reply_with_plan(update, context, plan)
     except Exception:
+        logger.exception("Voice note failed")
         await update.message.reply_text(
             "Sorry, I could not process that voice note. Please try again."
         )
@@ -773,6 +842,11 @@ def main() -> None:
         raise SystemExit(
             "Missing settings. Copy .env.example to .env and fill in the values."
         )
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
 
     app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start))
