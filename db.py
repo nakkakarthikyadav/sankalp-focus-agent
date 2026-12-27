@@ -13,7 +13,7 @@ Tables:
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sankalp.db")
 
@@ -114,6 +114,35 @@ def save_deadline(title: str, due_info: str = "") -> int:
             (clean_title, (due_info or "").strip(), _now()),
         )
         return cursor.lastrowid
+
+
+def get_deadlines(limit: int = 5) -> list:
+    """Return the newest saved deadlines as dicts with title and due_info."""
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT title, due_info FROM deadlines ORDER BY id DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+    return [{"title": row["title"], "due_info": row["due_info"] or ""} for row in rows]
+
+
+def get_yesterday_stats() -> dict:
+    """Return yesterday's focus minutes and completed sessions."""
+    day = (datetime.now() - timedelta(days=1)).date().isoformat()
+
+    with _db() as conn:
+        minutes = conn.execute(
+            "SELECT COALESCE(SUM(duration_minutes), 0) AS total FROM focus_sessions"
+            " WHERE created_at LIKE ?",
+            (day + "%",),
+        ).fetchone()["total"]
+        completed = conn.execute(
+            "SELECT COUNT(*) AS total FROM focus_sessions"
+            " WHERE status = 'completed' AND created_at LIKE ?",
+            (day + "%",),
+        ).fetchone()["total"]
+
+    return {"focus_minutes": int(minutes), "sessions_completed": int(completed)}
 
 
 def get_today_stats() -> dict:

@@ -69,7 +69,8 @@ Bulbul and the podcast use `.wav` output. Telegram voice notes prefer OGG/Opus, 
 
 | Command or input | What happens |
 | --- | --- |
-| `/start` | Welcome message with the command list |
+| `/start` | Welcome message with the command list and the button menu |
+| `/help` | Button menu: 25m focus sprint, voice call, today's stats, dictate note |
 | Text: "Focus on maths for 30 minutes" | Prism triage, 105B router, VS Code opens, Discord and Steam close, voice check-in |
 | Text: "Close this tab" | The active browser tab closes |
 | Text: "Open my study folder" | Documents opens in Explorer |
@@ -83,6 +84,30 @@ Bulbul and the podcast use `.wav` output. Telegram voice notes prefer OGG/Opus, 
 
 After a document summary, the bot shows three buttons: **Focus 25 min**, **Focus 45 min**, and **Not now**.
 A button starts focus mode and sends a voice check-in.
+
+### One-tap menu for testers
+
+`/help` sends four buttons, so a judge can try every feature without typing:
+
+| Button | Callback data | What it does |
+| --- | --- | --- |
+| 🚀 25m Focus Sprint | `menu:focus` | Runs focus mode for 25 minutes on your last task, then sends the voice check-in |
+| 📞 Voice Call | `menu:call` | Turns on call mode and speaks the coach greeting |
+| 📊 Today's Stats | `menu:stats` | Shows today's focus minutes, completed sessions and saved deadlines |
+| 🎙️ Dictate Note | `menu:dictate` | Turns dictate mode on or off |
+
+Every button goes through the same user ID lock as the commands.
+
+### 8:00 AM voice briefing
+
+`job_queue.run_daily` sends one morning briefing at 08:00 local time, every day.
+The bot reads `deadlines` and yesterday's rows in `focus_sessions` from `db.py`, then sends:
+
+- A short text list of the saved deadlines.
+- Yesterday's focus minutes and completed sessions.
+- The same message as a Bulbul voice note in Telugu and English code-mix.
+
+If a step fails, the text still goes out. If the database is empty, the briefing says so and asks for an assignment PDF.
 
 ---
 
@@ -198,9 +223,11 @@ Allowlisted actions: start focus, close tab, open folder.
 Bulbul v4 Flash sends a short voice message when a focus block starts.
 It asks "How is it going?" in your language, and you answer with a voice note.
 
-**Day 3 - Document AI assignment parsing**
+**Day 3 - Assignment parsing, one-tap menu, morning briefing**
 Document AI reads an assignment PDF or photo you send to the bot.
 The bot pulls out deadlines and topics, then offers a focus session.
+`/help` adds an inline button menu, and an 8:00 AM job sends a voice briefing
+with the saved deadlines and yesterday's focus streak.
 
 **Day 4 - Prism triage, Mayura translate, dictate and podcast**
 SankalpFocus adds fast triage, translation to Indian languages, hands-free Markdown notes, and audio briefings.
@@ -213,7 +240,7 @@ Record the demo video and finish the submission.
 
 ## Limits today
 
-- The `minutes` value is in the message only. There is no real timer yet.
+- The timer needs the job queue. Without it, the bot still starts focus mode and says the timer is not available.
 - `taskkill` closes Discord and Steam fully. Unsaved work in those apps will be lost.
 - `close_distraction_tab` sends one Ctrl+W to the active window. Make the browser the active window first.
 - Saaras v4 works best on clips under 30 seconds. Send shorter voice notes.

@@ -7,7 +7,7 @@ import os
 import re
 import tempfile
 import wave
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from dotenv import load_dotenv
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -97,6 +97,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "- \"Close this tab\" - the active browser tab closes.\n"
         "- \"Open my study folder\" - Documents opens in Explorer.\n\n"
         "Extra tools:\n"
+        "/help - quick action menu with buttons\n"
         "/translate <text> - translate to Telugu\n"
         "/autotranslate - toggle automatic translation of replies\n"
         "/dictate - toggle dictate mode: voice notes become Markdown notes\n"
@@ -106,8 +107,40 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/endcall - stop the voice call\n"
         "Send a PDF or photo of an assignment - I read it, save the deadlines, "
         "and offer a focus session.\n\n"
-        "Caption a voice note with #dictate to save it as a note once."
+        "Tap /help for a quick menu of buttons.\n"
+        "Caption a voice note with #dictate to save it as a note once.",
+        reply_markup=main_menu_keyboard(),
     )
+
+
+def main_menu_keyboard() -> InlineKeyboardMarkup:
+    """One-tap menu so anyone testing the bot can try each feature."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("🚀 25m Focus Sprint", callback_data="menu:focus")],
+            [
+                InlineKeyboardButton("📞 Voice Call", callback_data="menu:call"),
+                InlineKeyboardButton("📊 Today's Stats", callback_data="menu:stats"),
+            ],
+            [InlineKeyboardButton("🎙️ Dictate Note", callback_data="menu:dictate")],
+        ]
+    )
+
+
+MENU_TEXT = (
+    "Quick actions - tap one:\n"
+    "🚀 25m Focus Sprint - pause media, clear the desktop, open VS Code\n"
+    "📞 Voice Call - talk to the focus coach\n"
+    "📊 Today's Stats - focus minutes and saved deadlines\n"
+    "🎙️ Dictate Note - turn your next voice note into a note"
+)
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show the inline button menu."""
+    if not is_allowed(update):
+        return
+    await update.message.reply_text(MENU_TEXT, reply_markup=main_menu_keyboard())
 
 
 def extract_json(text) -> dict:
@@ -308,6 +341,39 @@ def checkin_text(task: str, minutes: int) -> str:
     return (
         f"Chalo {task}! {minutes} minutes focus. Phone pakkana pettu, "
         f"notifications off. Nuvvu cheyagalavu!"
+    )
+
+
+async def send_checkin_voice(bot, chat_id: int, task: str, minutes: int, caption: str) -> None:
+    """Speak a short check-in and send it as a voice note."""
+    try:
+        audio_path = await asyncio.to_thread(
+            suite.speak_checkin_bulbul, checkin_text(task, minutes), CHECKIN_LANG
+        )
+    except Exception:
+        return
+    await send_voice_note(bot, chat_id, audio_path, caption)
+
+
+async def send_coach_greeting(bot, chat_id: int) -> None:
+    """Speak the call greeting, or send it as text when Bulbul fails."""
+    try:
+        audio_path = await asyncio.to_thread(
+            suite.speak_checkin_bulbul, CALL_GREETING, CHECKIN_LANG
+        )
+    except Exception:
+        await bot.send_message(chat_id=chat_id, text=CALL_GREETING)
+        return
+    await send_voice_note(bot, chat_id, audio_path, "Focus coach")
+
+
+def stats_text(stats: dict) -> str:
+    """One short text block for the stats command and the menu button."""
+    return (
+        "Today so far:\n"
+        f"- Focus minutes: {stats['focus_minutes']}\n"
+        f"- Completed sessions: {stats['sessions_completed']}\n"
+        f"- Saved deadlines: {stats['active_deadlines']}"
     )
 
 
@@ -746,12 +812,63 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     stats = await asyncio.to_thread(db.get_today_stats)
-    await update.message.reply_text(
-        "Today so far:\n"
-        f"- Focus minutes: {stats['focus_minutes']}\n"
-        f"- Completed sessions: {stats['sessions_completed']}\n"
-        f"- Saved deadlines: {stats['active_deadlines']}"
-    )
+    await update.message.reply_text(stats_text(stats))
+
+
+async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Run the action behind one inline menu button."""
+    query = update.callback_query
+    if not is_allowed(update):
+        if query:
+            await query.answer()
+        return
+
+    await query.answer()
+    data = query.data or ""
+    chat_id = query.message.chat_id
+
+    if data == "menu:focus":
+        task = context.user_data.get("last_task", "study")
+        await query.edit_message_text(f"Starting a 25 minute focus sprint on \"{task}\"...")
+        info = await begin_focus(context, chat_id, task, 25)
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=f"{info['result']}\n\nI will check in after 25 minutes.",
+        )
+        await send_checkin_voice(
+            context.bot, chat_id, task, 25, f"Focus sprint: {task}"
+        )
+        return
+
+    if data == "menu:call":
+        context.user_data["call"] = True
+        context.user_data["call_history"] = []
+        await query.edit_message_text(
+            "Voice call mode is on. Send a voice note and I will talk back.\n"
+            "We will pick one task, then your focus session starts.\n"
+            "Send /endcall to stop."
+        )
+        await send_coach_greeting(context.bot, chat_id)
+        return
+
+    if data == "menu:stats":
+        stats = await asyncio.to_thread(db.get_today_stats)
+        await query.edit_message_text(stats_text(stats))
+        return
+
+    if data == "menu:dictate":
+        context.user_data["dictate"] = not context.user_data.get("dictate")
+        if context.user_data["dictate"]:
+            await query.edit_message_text(
+                "Dictate mode is on. Send a voice note. I will save it as a "
+                "Markdown note in Documents\\SankalpNotes. Send /dictate or tap "
+                "the button again to stop."
+            )
+        else:
+            await query.edit_message_text("Dictate mode is off.")
+        return
+
+    await query.edit_message_text(MENU_TEXT, reply_markup=main_menu_keyboard())
 
 
 CALL_GREETING = (
@@ -773,15 +890,7 @@ async def call_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "Send /endcall to stop."
     )
 
-    try:
-        audio_path = await asyncio.to_thread(
-            suite.speak_checkin_bulbul, CALL_GREETING, CHECKIN_LANG
-        )
-        await send_voice_note(
-            context.bot, update.message.chat_id, audio_path, "Focus coach"
-        )
-    except Exception:
-        await update.message.reply_text(CALL_GREETING)
+    await send_coach_greeting(context.bot, update.message.chat_id)
 
 
 async def endcall_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -837,6 +946,66 @@ async def handle_call_turn(update: Update, context, transcript: str) -> None:
         )
 
 
+BRIEFING_HOUR = 8
+
+
+async def morning_briefing(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The 8:00 AM briefing: saved deadlines, yesterday's focus, by voice."""
+    chat_id = ALLOWED_USER_ID
+    if not chat_id:
+        return
+
+    deadlines = []
+    stats = {"focus_minutes": 0, "sessions_completed": 0}
+    try:
+        deadlines = await asyncio.to_thread(db.get_deadlines, 5)
+        stats = await asyncio.to_thread(db.get_yesterday_stats)
+    except Exception:
+        logger.exception("Morning briefing could not read the database")
+
+    lines = ["Good morning! Sankalp focus briefing."]
+    if deadlines:
+        lines.append("Saved deadlines:")
+        for item in deadlines:
+            due = f" ({item['due_info']})" if item["due_info"] else ""
+            lines.append(f"- {item['title']}{due}")
+    else:
+        lines.append(
+            "No deadlines are saved. Send an assignment PDF and I will save them."
+        )
+    lines.append(
+        f"Yesterday: {stats['focus_minutes']} focus minutes, "
+        f"{stats['sessions_completed']} sessions completed."
+    )
+    lines.append("Today, one voice note starts your focus block.")
+
+    try:
+        await context.bot.send_message(chat_id=chat_id, text="\n".join(lines))
+    except Exception:
+        logger.exception("Morning briefing text failed")
+        return
+
+    spoken = "Good morning! Ee roju briefing."
+    if deadlines:
+        names = ", ".join(item["title"] for item in deadlines[:3])
+        spoken += f" Niku {len(deadlines)} deadlines unnayi: {names}."
+    else:
+        spoken += " Ippati varaku deadline ledu."
+    spoken += (
+        f" Ninna {stats['focus_minutes']} minutes focus chesav, "
+        f"{stats['sessions_completed']} sessions complete ayyayi."
+        " Ee roju okka voice note tho start cheddam. Nuvvu cheyagalavu!"
+    )
+    try:
+        audio_path = await asyncio.to_thread(
+            suite.speak_checkin_bulbul, spoken, CHECKIN_LANG
+        )
+        await send_voice_note(context.bot, chat_id, audio_path, "Morning briefing")
+    except Exception:
+        # The text briefing already went out.
+        pass
+
+
 def main() -> None:
     if not SARVAM_API_KEY or not TELEGRAM_BOT_TOKEN or not ALLOWED_USER_ID:
         raise SystemExit(
@@ -850,6 +1019,7 @@ def main() -> None:
 
     app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("translate", translate_command))
     app.add_handler(CommandHandler("autotranslate", autotranslate_command))
     app.add_handler(CommandHandler("dictate", dictate_command))
@@ -859,11 +1029,22 @@ def main() -> None:
     app.add_handler(CommandHandler("endcall", endcall_command))
     app.add_handler(CallbackQueryHandler(focus_callback, pattern=r"^focus:"))
     app.add_handler(CallbackQueryHandler(timer_callback, pattern=r"^timer:"))
+    app.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:"))
     app.add_handler(MessageHandler(filters.VOICE, handle_voice))
     app.add_handler(
         MessageHandler(filters.Document.ALL | filters.PHOTO, handle_document)
     )
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+
+    if app.job_queue is not None:
+        local_tz = datetime.now().astimezone().tzinfo
+        app.job_queue.run_daily(
+            morning_briefing,
+            time=time(hour=BRIEFING_HOUR, minute=0, tzinfo=local_tz),
+            chat_id=ALLOWED_USER_ID,
+            name="morning-briefing",
+        )
+        logger.info("Daily briefing scheduled for %02d:00 local time", BRIEFING_HOUR)
 
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
