@@ -4,8 +4,12 @@ Uses only the Python standard library (`sqlite3`). The database file is
 `sankalp.db` in the project folder. It is ignored by git.
 
 Tables:
-- focus_sessions: id, task_name, duration_minutes, status, created_at
+- focus_sessions: id, task_name, duration_minutes, status, created_at,
+                  distracted_seconds, nudges
 - deadlines:      id, title, due_info, created_at
+- distractions:   id, session_id, site, created_at
+
+`distractions` holds only the site name and the time, never a window title.
 
 `status` is "active" for a running session and "completed" for a done one.
 """
@@ -32,12 +36,33 @@ CREATE TABLE IF NOT EXISTS deadlines (
     due_info TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS distractions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER,
+    site TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
+
+# New columns are added to an old database file without losing data.
+SESSION_COLUMNS = (
+    ("distracted_seconds", "INTEGER NOT NULL DEFAULT 0"),
+    ("nudges", "INTEGER NOT NULL DEFAULT 0"),
+)
 
 
 def _now() -> str:
     """Return the local time as a sortable text stamp."""
     return datetime.now().isoformat(timespec="seconds")
+
+
+def _migrate(conn) -> None:
+    """Add the session counter columns to an older database file."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(focus_sessions)")}
+    for name, ddl in SESSION_COLUMNS:
+        if name not in existing:
+            conn.execute(f"ALTER TABLE focus_sessions ADD COLUMN {name} {ddl}")
 
 
 @contextmanager
@@ -47,6 +72,7 @@ def _db():
     conn.row_factory = sqlite3.Row
     try:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         with conn:
             yield conn
     finally:
@@ -114,6 +140,49 @@ def save_deadline(title: str, due_info: str = "") -> int:
             (clean_title, (due_info or "").strip(), _now()),
         )
         return cursor.lastrowid
+
+
+def log_distraction(session_id: int, site: str) -> int:
+    """Save one nudge: the site name and the time. No window title."""
+    name = (site or "").strip() or "unknown"
+    with _db() as conn:
+        cursor = conn.execute(
+            "INSERT INTO distractions (session_id, site, created_at) VALUES (?, ?, ?)",
+            (int(session_id), name, _now()),
+        )
+        return cursor.lastrowid
+
+
+def set_session_stats(session_id: int, distracted_seconds: int, nudges: int) -> None:
+    """Write the running distraction totals of a session."""
+    with _db() as conn:
+        conn.execute(
+            "UPDATE focus_sessions SET distracted_seconds = ?, nudges = ? WHERE id = ?",
+            (max(0, int(distracted_seconds)), max(0, int(nudges)), int(session_id)),
+        )
+
+
+def get_session_report(session_id: int) -> dict:
+    """Return the planned minutes, distracted seconds and nudge count."""
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT task_name, duration_minutes, distracted_seconds, nudges"
+            " FROM focus_sessions WHERE id = ?",
+            (int(session_id),),
+        ).fetchone()
+    if row is None:
+        return {
+            "task_name": "",
+            "planned_minutes": 0,
+            "distracted_seconds": 0,
+            "nudges": 0,
+        }
+    return {
+        "task_name": row["task_name"],
+        "planned_minutes": int(row["duration_minutes"]),
+        "distracted_seconds": int(row["distracted_seconds"] or 0),
+        "nudges": int(row["nudges"] or 0),
+    }
 
 
 def get_deadlines(limit: int = 5) -> list:

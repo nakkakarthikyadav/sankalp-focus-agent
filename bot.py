@@ -39,6 +39,15 @@ STT_MODEL = "saaras:v4"
 CHECKIN_LANG = "te-IN"
 TRANSLATE_TARGET = "te-IN"
 
+# Distraction watcher settings.
+NUDGE_AFTER_SECONDS = max(5, int(os.getenv("NUDGE_AFTER_SECONDS", "30") or 30))
+NUDGE_COOLDOWN_SECONDS = 120
+WATCH_INTERVAL_SECONDS = 5
+DISTRACTION_SITES = ("YouTube", "Instagram", "Netflix")
+
+# session_id -> asyncio.Task of the running watcher
+WATCHERS = {}
+
 _client = None
 
 logger = logging.getLogger("sankalp")
@@ -472,6 +481,105 @@ async def send_proof_of_work(
         pass
 
 
+def distraction_site(window_title: str) -> str:
+    """Return the site name in a window title, or "" when it is clean."""
+    lower = (window_title or "").lower()
+    for site in DISTRACTION_SITES:
+        if site.lower() in lower:
+            return site
+    return ""
+
+
+def cancel_watcher(session_id) -> None:
+    """Stop the watcher of one session, if it is running."""
+    if session_id is None:
+        return
+    task = WATCHERS.pop(session_id, None)
+    if task is not None and not task.done():
+        task.cancel()
+
+
+async def send_distraction_nudge(bot, chat_id: int, site: str, task_name: str) -> None:
+    """Send a short text and a Telugu-English Bulbul voice nudge."""
+    text = (
+        f"{site} open undi. Ippude close chey.\n"
+        f"{task_name} meeda focus chey. Nuvvu cheyagalavu!"
+    )
+    try:
+        await bot.send_message(chat_id=chat_id, text=text)
+    except Exception:
+        logger.exception("Distraction text nudge failed")
+
+    spoken = (
+        f"Ey! {site} open undi. Ippude close chey. "
+        f"{task_name} meeda focus chey. Nuvvu cheyagalavu!"
+    )
+    try:
+        audio_path = await asyncio.to_thread(
+            suite.speak_checkin_bulbul, spoken, CHECKIN_LANG
+        )
+        await send_voice_note(bot, chat_id, audio_path, f"Focus nudge: {site}")
+    except Exception:
+        # The text nudge already went out.
+        pass
+
+
+async def distraction_watch(context, chat_id: int, task_name: str, session_id: int) -> None:
+    """Check the window in front every 5 seconds during one session.
+
+    Only the site name and the time are saved. The window title stays local.
+    """
+    loop = asyncio.get_running_loop()
+    last_check = loop.time()
+    continuous = 0.0
+    distracted = 0.0
+    nudges = 0
+    last_nudge = None
+    try:
+        while True:
+            await asyncio.sleep(WATCH_INTERVAL_SECONDS)
+            now = loop.time()
+            elapsed = max(0.0, now - last_check)
+            last_check = now
+
+            title = await asyncio.to_thread(actions.active_window_title)
+            site = distraction_site(title)
+            if site:
+                distracted += elapsed
+                continuous += elapsed
+                can_nudge = continuous >= NUDGE_AFTER_SECONDS
+                ready = last_nudge is None or (now - last_nudge) >= NUDGE_COOLDOWN_SECONDS
+                if can_nudge and ready:
+                    last_nudge = now
+                    nudges += 1
+                    await asyncio.to_thread(db.log_distraction, session_id, site)
+                    await send_distraction_nudge(context.bot, chat_id, site, task_name)
+            else:
+                continuous = 0.0
+
+            await asyncio.to_thread(
+                db.set_session_stats, session_id, int(distracted), nudges
+            )
+    except asyncio.CancelledError:
+        await asyncio.to_thread(
+            db.set_session_stats, session_id, int(distracted), nudges
+        )
+        raise
+    except Exception:
+        logger.exception("Distraction watcher stopped")
+
+
+def start_watcher(context, chat_id: int, task_name: str, session_id: int) -> None:
+    """Start the distraction watcher for one session."""
+    cancel_watcher(session_id)
+    try:
+        WATCHERS[session_id] = context.application.create_task(
+            distraction_watch(context, chat_id, task_name, session_id)
+        )
+    except Exception:
+        logger.exception("Distraction watcher could not start")
+
+
 def stats_text(stats: dict) -> str:
     """One short text block for the stats command and the menu button."""
     return (
@@ -531,11 +639,14 @@ async def begin_focus(
         actions.start_focus_mode, task, minutes, kind, starter_content
     )
     session_id = await asyncio.to_thread(db.log_focus_session, task, minutes)
+    cancel_watcher(context.user_data.get("last_session_id"))
     job = schedule_checkin(context, chat_id, task, minutes, session_id, kind)
+    start_watcher(context, chat_id, task, session_id)
 
     context.user_data["last_task"] = task
     context.user_data["last_minutes"] = minutes
     context.user_data["last_workspace"] = kind
+    context.user_data["last_session_id"] = session_id
 
     return {
         "result": result,
@@ -554,6 +665,7 @@ async def focus_timer_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     minutes = data.get("minutes", 25)
     workspace_type = data.get("workspace_type", "auto")
     chat_id = job.chat_id if job else None
+    cancel_watcher(data.get("session_id"))
 
     keyboard = InlineKeyboardMarkup(
         [

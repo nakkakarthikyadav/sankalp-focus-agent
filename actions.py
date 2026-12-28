@@ -529,6 +529,35 @@ def remove_temp_screenshot(path: str) -> None:
         pass
 
 
+def active_window_title() -> str:
+    """Return the title of the window in front, or "" when it is unknown.
+
+    The title stays on this laptop. Callers must not send it away.
+    """
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        user32.GetForegroundWindow.restype = ctypes.c_void_p
+        user32.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
+        user32.GetWindowTextW.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_wchar_p,
+            ctypes.c_int,
+        ]
+        handle = user32.GetForegroundWindow()
+        if not handle:
+            return ""
+        length = user32.GetWindowTextLengthW(handle)
+        if length <= 0:
+            return ""
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(handle, buffer, length + 1)
+        return buffer.value.strip()
+    except Exception:
+        return ""
+
+
 def close_distraction_tab() -> str:
     """Close the active browser tab."""
     pyautogui.hotkey("ctrl", "w")
