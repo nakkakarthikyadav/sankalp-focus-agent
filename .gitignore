@@ -19,3 +19,6 @@ venv/
 publish_posts.py
 checkpoint4_helper.py
 post_day4_x.py
+*.db-*
+.ruff_cache/
+.pytest_cache/

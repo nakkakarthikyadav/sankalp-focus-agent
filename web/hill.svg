@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 220" preserveAspectRatio="xMaxYMid slice">
+<defs>
+ <linearGradient id="sky"><stop stop-color="#103f39"/><stop offset=".53" stop-color="#1b5550"/><stop offset="1" stop-color="#42776a"/></linearGradient>
+ <pattern id="grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M34 0H0v34" stroke="#d5ead6" stroke-opacity=".09" fill="none"/></pattern>
+ <path id="tree" d="M0 0l-5 14h3l-6 11h4l-7 13h22L4 25h4L2 14h3Z" fill="#113e39"/>
+ <g id="grove"><use href="#tree" x="0" y="4"/><use href="#tree" transform="translate(11 12) scale(.85)"/><use href="#tree" transform="translate(21 -2) scale(1.4)"/><use href="#tree" x="33" y="8"/></g>
+ <path id="star" fill="#ffe2b2" d="M0-6Q0 0 5 0 0 0 0 6 0 0-5 0 0 0 0-6"/>
+</defs>
+<path fill="url(#sky)" d="M0 0h780v220H0z"/><path fill="url(#grid)" d="M0 0h780v220H0z"/>
+<circle cx="630" cy="122" r="75" fill="#ffce8a"/><circle cx="630" cy="122" r="87" fill="none" stroke="#ffd199" opacity=".33"/>
+<path fill="#93b399" d="m320 220 142-90 15 4 40-23 76 30 42-23 12 4 44-25 89 34v89Z"/>
+<path fill="#58917e" d="m240 220 205-50 33 3 76-32 74 22 93-44 59-8v109Z"/>
+<path fill="#2a6860" d="m220 220 198-22q74-40 134-27t126-9l102-39v97Z"/>
+<path fill="#113e39" d="M325 220q94-21 159-14t120-6l176-40v60Z"/>
+<use href="#grove" transform="translate(685 153) scale(.86)"/><use href="#grove" transform="translate(727 116) scale(1.6)"/><use href="#grove" transform="translate(645 174) scale(.55)"/>
+<path d="M282 155c66-7 111-66 145-51s6 48-20 22 38-66 102-59" stroke="#ffebbf" stroke-dasharray="5 6" stroke-linecap="round" stroke-width="2" fill="none"/>
+<g transform="translate(490 37) rotate(-6 50 31)"><path fill="#fff3d0" d="M0 19 111 0 36 35Z"/><path fill="#ce633a" d="m36 35 75-35-73 60Z"/><path fill="#ff9457" d="M38 60 52 39 111 0Z"/><path fill="#ffa567" d="M43 34 111 0 74 67Z"/></g>
+<use href="#star" x="375" y="62"/><use href="#star" x="463" y="32"/><use href="#star" x="715" y="40"/><use href="#star" x="300" y="106"/>
+</svg>
