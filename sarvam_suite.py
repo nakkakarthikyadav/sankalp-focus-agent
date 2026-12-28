@@ -19,6 +19,7 @@ Set SARVAM_API_KEY in .env before you call any function.
 import base64
 import io
 import json
+import logging
 import os
 import re
 import time
@@ -31,6 +32,8 @@ from sarvamai import SarvamAI
 import db
 
 load_dotenv()
+
+logger = logging.getLogger("sankalp.sarvam")
 
 SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
 
@@ -624,15 +627,21 @@ def _save_deadlines(summary: str) -> list:
 # 8. Five-minute micro-starter steps
 # ---------------------------------------------------------------------------
 
-MICRO_STARTER_PROMPT = """You help a student start a task right now, not later.
-Give three 5-minute starter steps for the task.
-Rules:
-- Each step must take 5 minutes or less.
-- Write in simple Telugu-English code-mix, like a friend talking.
+MICRO_STARTER_PROMPT = """You help a student start work in the next 5 minutes.
+The topic of the task decides the steps. Do not give a generic plan.
+Topic rules:
+- Physics or Chemistry: give 3 named formulas, numericals or reactions from the topic to write or solve now.
+- Math: give 3 sums, derivations or proofs from the topic to do now.
+- Coding (Python, C, Java, DSA): give 3 concrete code sub-tasks, like a function or a loop to write.
+- Theory or any other subject: give 3 real questions or note tasks from the topic.
+Other rules:
+- Each step takes 5 minutes or less and starts with a real action.
+- Write in crisp Telugu-English code-mix, like a friend talking.
 - One short sentence per step, under 20 words.
-- Start with a real action, not "plan" or "think about it".
-Answer with a JSON list of three strings only. No other words.
-Example: ["VS Code open chesi project folder load chey.", "Problem statement file chusi 3 points note chey.", "Okka function ki test case ray."]
+- Name the exact formula, chapter, problem or function when you know it.
+- Use only real, standard formulas. If you are not sure, give a chapter question instead.
+Return one JSON list of exactly 3 strings. No other words and no headings.
+Example: ["Newton second law F = ma ray, 3 numericals solve chey.", "Kinetic energy formula KE = 1/2 mv2 ray.", "Chapter 5 ke 3 old questions answers check chey."]
 """
 
 # Used when the model call fails or returns too few steps.
@@ -643,33 +652,61 @@ FALLBACK_STARTERS = (
 )
 
 
-def micro_starters(task: str, detail: str = "") -> list:
-    """Give three 5-minute starter steps for a task.
+def generate_micro_starters(task_name: str, detail: str = "") -> list:
+    """Give three topic-specific 5-minute starter steps for a task.
 
-    Uses Sarvam-105B for simple Telugu-English code-mix steps. When the model
-    fails or returns fewer than three steps, the local FALLBACK_STARTERS fill
-    the rest, so the user never stares at a blank screen.
+    Uses Sarvam-105B for crisp Telugu-English code-mix steps. Thinking mode is
+    off with reasoning_effort=None, because Sarvam-105B counts its reasoning
+    tokens inside max_tokens: with thinking on, 600 tokens go to the hidden
+    trace and `content` comes back empty with finish_reason "length". When the
+    model fails or returns fewer than three steps, the local FALLBACK_STARTERS
+    fill the rest, so the user never stares at a blank screen.
 
     Returns a list of three short strings.
     """
-    name = (task or "").strip() or "study"
+    name = (task_name or "").strip() or "study"
     notes = (detail or "").strip()[:1500]
     steps = []
+    content = ""
+    finish = None
 
-    try:
-        response = get_client().chat.completions(
-            model="sarvam-105b",
-            messages=[
-                {"role": "system", "content": MICRO_STARTER_PROMPT},
-                {"role": "user", "content": f"Task: {name}\nNotes: {notes}"},
-            ],
-            temperature=0.5,
+    # Sarvam-105B sometimes answers with an empty message, so try two times.
+    for attempt in range(2):
+        response = None
+        try:
+            response = get_client().chat.completions(
+                model="sarvam-105b",
+                messages=[
+                    {"role": "system", "content": MICRO_STARTER_PROMPT},
+                    {"role": "user", "content": f"Task: {name}\nNotes: {notes}"},
+                ],
+                temperature=0.3,
+                max_tokens=600,
+                reasoning_effort=None,
+            )
+            choice = response.choices[0]
+            content = (choice.message.content or "").strip()
+            finish = getattr(choice, "finish_reason", None)
+        except Exception:
+            logger.exception(
+                "Micro starter steps failed (attempt %d); using the local steps",
+                attempt + 1,
+            )
+            content = ""
+        if content:
+            break
+        # Log the whole answer, so an empty or cut answer is easy to see.
+        logger.warning(
+            "Micro starter steps were empty (attempt %d, finish_reason=%r); "
+            "raw response: %r",
+            attempt + 1,
+            finish,
+            response,
         )
-        content = (response.choices[0].message.content or "").strip()
-    except Exception:
-        content = ""
 
     data = _parse_json(content)
+    if content and not isinstance(data, list):
+        logger.warning("Micro starter steps were not a JSON list: %r", content[:200])
     if isinstance(data, list):
         for item in data:
             step = str(item).strip()
@@ -696,29 +733,52 @@ def starter_tip_text(task: str, step: str) -> str:
 # ---------------------------------------------------------------------------
 
 PROOF_PROMPT = """You check one screenshot from a student's laptop.
-Decide if the screen shows real study or coding work: VS Code, another code
-editor, a document, notes, a PDF, or a study website.
-Games, video, social media, and an empty desktop are not study work.
+Decide if the screen shows real work on the given task and topic.
+Valid work for a coding task: an editor with code, a terminal, a code file,
+or a coding practice site.
+Valid work for a study task: a textbook PDF, class notes, equations, a solved
+problem, a Word or Markdown note from SankalpNotes, or a study site for that
+subject. VS Code is NOT needed for a study task.
+A game, a video player, YouTube, Instagram, WhatsApp, Netflix, or an empty
+desktop is a distraction, not work.
 Answer with one JSON object only, no other words:
-{"study_visible": true or false, "what": "3 to 6 words about the screen"}
+{"study_visible": true or false, "on_task": true or false, "what": "3 to 6 words about the screen"}
 """
 
 STUDY_WORDS = re.compile(
     r"visual studio code|vscode|monaco|pycharm|intellij|jupyter|notebook|"
     r"\.py\b|\.js\b|\.ts\b|\.ipynb\b|assignment|lecture|chapter|syllabus|"
-    r"notes|pdf|document|python|code|terminal",
+    r"notes|sankalpnotes|pdf|document|python|code|terminal|equation|formula|"
+    r"theorem|solution|question 1|marks",
+    re.IGNORECASE,
+)
+
+DISTRACTION_WORDS = re.compile(
+    r"youtube|instagram|netflix|whatsapp|facebook|twitter|\bx\b|spotify|"
+    r"pubg|free fire|valo|minecraft|steam|discord",
     re.IGNORECASE,
 )
 
 
-def verify_proof_of_work(image_path: str) -> dict:
-    """Check a screenshot for VS Code or study work.
+def _topic_words(task_name: str) -> list:
+    """Return the subject words of a task, for the local proof check."""
+    words = re.findall(r"[a-z]{4,}", (task_name or "").lower())
+    skip = {"with", "from", "this", "that", "study", "session", "notes", "chapter"}
+    return [word for word in words if word not in skip][:4]
+
+
+def verify_proof_of_work(
+    image_path: str, task_name: str = "", workspace_type: str = "auto"
+) -> dict:
+    """Check a screenshot for work on this task and topic.
 
     Sarvam Vision (Document Intelligence) reads the screen text first. Then
-    Sarvam-105B decides if the screen shows study or coding work. When the
-    chat call fails, a local keyword check decides instead.
+    Sarvam-105B decides if the screen shows work on the task. A study task
+    counts equations, notes, a PDF or the SankalpNotes scratchpad as proof,
+    and does not need VS Code. When the chat call fails, a local keyword check
+    decides instead.
 
-    Returns {"study_visible": bool, "what": short text}.
+    Returns {"study_visible": bool, "on_task": bool, "what": short text}.
     """
     if not image_path or not os.path.exists(image_path):
         raise SarvamSuiteError(f"File not found: {image_path}")
@@ -730,32 +790,56 @@ def verify_proof_of_work(image_path: str) -> dict:
 
     text = (on_screen or "").strip()
     if not text:
-        return {"study_visible": False, "what": "nothing readable on the screen"}
+        return {
+            "study_visible": False,
+            "on_task": False,
+            "what": "nothing readable on the screen",
+        }
+
+    name = (task_name or "study").strip()
+    kind = (workspace_type or "auto").strip().lower()
+    if kind not in ("coding", "study"):
+        kind = "study"
+    prompt = (
+        f"{PROOF_PROMPT}\nThe task is '{name}'. This is a {kind} task.\n"
+    )
 
     try:
         response = get_client().chat.completions(
             model="sarvam-105b",
             messages=[
-                {"role": "system", "content": PROOF_PROMPT},
+                {"role": "system", "content": prompt},
                 {"role": "user", "content": text[:4000]},
             ],
             temperature=0.0,
+            max_tokens=300,
+            reasoning_effort=None,
         )
         decision = _parse_json((response.choices[0].message.content or "").strip())
     except Exception:
+        logger.exception("Proof-of-work model check failed; using the local check")
         decision = None
 
     if isinstance(decision, dict) and "study_visible" in decision:
         what = str(decision.get("what") or "").strip()[:120]
+        visible = bool(decision.get("study_visible"))
+        on_task = bool(decision.get("on_task", visible))
         return {
-            "study_visible": bool(decision.get("study_visible")),
+            "study_visible": visible and on_task,
+            "on_task": on_task,
             "what": what or "a screen with text on it",
         }
 
-    visible = bool(STUDY_WORDS.search(text))
+    # Local check: study windows or the task topic on screen is proof of work.
+    topics = _topic_words(name)
+    topic_hit = any(word in text.lower() for word in topics)
+    visible = bool(STUDY_WORDS.search(text) or topic_hit or "sankalpnotes" in text.lower())
+    if DISTRACTION_WORDS.search(text) and not topic_hit:
+        visible = False
     return {
         "study_visible": visible,
-        "what": "study or code windows" if visible else "no study window",
+        "on_task": visible,
+        "what": "work on the task" if visible else "no work for this task",
     }
 
 

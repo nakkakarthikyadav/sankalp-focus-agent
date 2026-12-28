@@ -60,6 +60,9 @@ The JSON object has exactly these keys:
 - "action": one of "start_focus", "close_tab", "open_folder", "chat"
 - "task_name": string, the study or work task. Use "" if not needed.
 - "minutes": integer, focus duration in minutes. Default 25 if not given.
+- "workspace_type": "coding" or "study". Use "coding" for code work
+  (Python, C, Java, DSA, git, a project). Use "study" for Physics, Math,
+  Chemistry, theory, exams, notes, or any other subject.
 - "reply": a short, motivating reply in the same language or code-mix as the user.
 
 Triage hint (from a fast classifier) may be one of:
@@ -75,8 +78,10 @@ Other rules:
 - "open my study folder" -> action "open_folder".
 - Anything else -> action "chat" with "task_name" "" and "minutes" 25.
 
-Example:
-{"action": "start_focus", "task_name": "Maths revision", "minutes": 30, "reply": "Chalo, 30 minutes deep focus. Phone door."}
+Example (study subject):
+{"action": "start_focus", "task_name": "Physics chapter 5 revision", "minutes": 30, "workspace_type": "study", "reply": "Chalo, 30 minutes deep focus. Phone door."}
+Example (coding task):
+{"action": "start_focus", "task_name": "Python DSA practice", "minutes": 45, "workspace_type": "coding", "reply": "Chalo, VS Code ready. Let us code."}
 """
 
 
@@ -187,10 +192,15 @@ def normalize_plan(data: dict) -> dict:
     if not isinstance(reply, str) or not reply.strip():
         reply = "Chalo, focus time!"
 
+    workspace_type = str(data.get("workspace_type", "auto")).strip().lower()
+    if workspace_type not in {"coding", "study"}:
+        workspace_type = "auto"
+
     return {
         "action": action,
         "task_name": task_name.strip(),
         "minutes": minutes,
+        "workspace_type": workspace_type,
         "reply": reply.strip(),
     }
 
@@ -221,6 +231,9 @@ async def ask_sarvam(user_text: str, triage_label: str = "UNKNOWN") -> dict:
                     {"role": "user", "content": payload},
                 ],
                 temperature=0.2,
+                max_tokens=600,
+                # Thinking mode fills max_tokens and leaves the JSON empty.
+                reasoning_effort=None,
             )
             choices = getattr(response, "choices", None) or []
             if not choices:
@@ -295,7 +308,9 @@ def run_action(plan: dict) -> str:
     action = plan["action"]
     if action == "start_focus":
         task = plan["task_name"] or "study"
-        return actions.start_focus_mode(task, plan["minutes"])
+        return actions.start_focus_mode(
+            task, plan["minutes"], plan.get("workspace_type", "auto")
+        )
     if action == "close_tab":
         return actions.close_distraction_tab()
     if action == "open_folder":
@@ -368,14 +383,15 @@ async def send_coach_greeting(bot, chat_id: int) -> None:
 
 
 async def send_micro_starters(
-    context, chat_id: int, task: str, detail: str = ""
+    context, chat_id: int, task: str, detail: str = "", steps: list = None
 ) -> None:
     """Send three 5-minute starter steps, then a Bulbul voice tip."""
-    try:
-        steps = await asyncio.to_thread(suite.micro_starters, task, detail)
-    except Exception:
-        logger.exception("Micro starter steps failed")
-        return
+    if steps is None:
+        try:
+            steps = await asyncio.to_thread(suite.generate_micro_starters, task, detail)
+        except Exception:
+            logger.exception("Micro starter steps failed")
+            return
 
     if not steps:
         return
@@ -400,13 +416,17 @@ async def send_micro_starters(
         pass
 
 
-async def send_proof_of_work(context, chat_id: int, task: str, minutes: int) -> None:
+async def send_proof_of_work(
+    context, chat_id: int, task: str, minutes: int, workspace_type: str = "auto"
+) -> None:
     """Check the screen after a sprint and send a text and voice verdict."""
     shot = None
     verdict = None
     try:
         shot = await asyncio.to_thread(actions.capture_proof_screenshot)
-        verdict = await asyncio.to_thread(suite.verify_proof_of_work, shot)
+        verdict = await asyncio.to_thread(
+            suite.verify_proof_of_work, shot, task, workspace_type
+        )
     except Exception:
         logger.exception("Proof-of-work check failed")
     finally:
@@ -462,7 +482,14 @@ def stats_text(stats: dict) -> str:
     )
 
 
-def schedule_checkin(context, chat_id: int, task: str, minutes: int, session_id: int):
+def schedule_checkin(
+    context,
+    chat_id: int,
+    task: str,
+    minutes: int,
+    session_id: int,
+    workspace_type: str = "auto",
+):
     """Schedule the end-of-session timer. Return the job, or None."""
     if context.job_queue is None:
         return None
@@ -471,23 +498,52 @@ def schedule_checkin(context, chat_id: int, task: str, minutes: int, session_id:
         when=timedelta(minutes=minutes),
         chat_id=chat_id,
         name=f"focus-{session_id}",
-        data={"task": task, "minutes": minutes, "session_id": session_id},
+        data={
+            "task": task,
+            "minutes": minutes,
+            "session_id": session_id,
+            "workspace_type": workspace_type,
+        },
     )
 
 
-async def begin_focus(context, chat_id: int, task: str, minutes: int) -> dict:
-    """Start focus mode, save the session, and schedule the timer."""
-    result = await asyncio.to_thread(actions.start_focus_mode, task, minutes)
+async def begin_focus(
+    context, chat_id: int, task: str, minutes: int, workspace_type: str = "auto"
+) -> dict:
+    """Start focus mode, save the session, and schedule the timer.
+
+    The starter steps are made first, so the study scratchpad can hold them.
+    """
+    kind = (workspace_type or "auto").strip().lower()
+    if kind not in ("coding", "study"):
+        kind = actions.detect_workspace_type(task)
+
+    try:
+        steps = await asyncio.to_thread(suite.generate_micro_starters, task)
+    except Exception:
+        logger.exception("Micro starter steps failed")
+        steps = []
+    starter_content = "\n".join(
+        f"{index}. {step}" for index, step in enumerate(steps or [], 1)
+    )
+
+    result = await asyncio.to_thread(
+        actions.start_focus_mode, task, minutes, kind, starter_content
+    )
     session_id = await asyncio.to_thread(db.log_focus_session, task, minutes)
-    job = schedule_checkin(context, chat_id, task, minutes, session_id)
+    job = schedule_checkin(context, chat_id, task, minutes, session_id, kind)
 
     context.user_data["last_task"] = task
     context.user_data["last_minutes"] = minutes
+    context.user_data["last_workspace"] = kind
 
-    # Give starter steps right away, so the user never faces a blank screen.
-    await send_micro_starters(context, chat_id, task)
-
-    return {"result": result, "session_id": session_id, "timer_set": job is not None}
+    return {
+        "result": result,
+        "session_id": session_id,
+        "timer_set": job is not None,
+        "steps": steps,
+        "workspace_type": kind,
+    }
 
 
 async def focus_timer_job(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -496,6 +552,7 @@ async def focus_timer_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     data = (job.data if job else None) or {}
     task = data.get("task", "study")
     minutes = data.get("minutes", 25)
+    workspace_type = data.get("workspace_type", "auto")
     chat_id = job.chat_id if job else None
 
     keyboard = InlineKeyboardMarkup(
@@ -529,13 +586,20 @@ async def focus_timer_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         # The text reminder already went out.
         pass
 
-    await send_proof_of_work(context, chat_id, task, minutes)
+    await send_proof_of_work(context, chat_id, task, minutes, workspace_type)
 
 
-async def run_focus(update: Update, context, task: str, minutes: int, plan_reply: str) -> None:
+async def run_focus(
+    update: Update,
+    context,
+    task: str,
+    minutes: int,
+    plan_reply: str,
+    workspace_type: str = "auto",
+) -> None:
     """Start focus mode, save the session, and send text and voice check-ins."""
     message = update.effective_message
-    info = await begin_focus(context, message.chat_id, task, minutes)
+    info = await begin_focus(context, message.chat_id, task, minutes, workspace_type)
 
     timer_line = (
         f"I will check in after {minutes} minutes."
@@ -544,6 +608,9 @@ async def run_focus(update: Update, context, task: str, minutes: int, plan_reply
     )
     lines = [plan_reply, info["result"], timer_line]
     await message.reply_text("\n\n".join(lines))
+
+    # Starter steps come after the plan, so the user reads the plan first.
+    await send_micro_starters(context, message.chat_id, task, steps=info["steps"])
 
     try:
         audio_path = await asyncio.to_thread(
@@ -569,6 +636,7 @@ async def reply_with_plan(update: Update, context, plan: dict) -> None:
             plan["task_name"] or "study",
             plan["minutes"],
             plan["reply"],
+            plan.get("workspace_type", "auto"),
         )
         return
 
@@ -598,6 +666,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             plan["task_name"] or "study",
             plan["minutes"],
             plan["reply"],
+            plan.get("workspace_type", "auto"),
         )
     else:
         result = await asyncio.to_thread(run_action, plan)
@@ -863,6 +932,10 @@ async def focus_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         f"I will check in after {minutes} minutes."
     )
 
+    await send_micro_starters(
+        context, query.message.chat_id, task, steps=info["steps"]
+    )
+
     try:
         audio_path = await asyncio.to_thread(
             suite.speak_checkin_bulbul, checkin_text(task, minutes), CHECKIN_LANG
@@ -894,9 +967,13 @@ async def timer_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     task = context.user_data.get("last_task", "study")
-    info = await begin_focus(context, query.message.chat_id, task, 10)
+    workspace_type = context.user_data.get("last_workspace", "auto")
+    info = await begin_focus(context, query.message.chat_id, task, 10, workspace_type)
     await query.edit_message_text(
         f"10 more minutes on \"{task}\".\n\n{info['result']}"
+    )
+    await send_micro_starters(
+        context, query.message.chat_id, task, steps=info["steps"]
     )
 
 
@@ -929,6 +1006,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             chat_id=chat_id,
             text=f"{info['result']}\n\nI will check in after 25 minutes.",
         )
+        await send_micro_starters(context, chat_id, task, steps=info["steps"])
         await send_checkin_voice(
             context.bot, chat_id, task, 25, f"Focus sprint: {task}"
         )

@@ -1,15 +1,46 @@
 """Safe, allowlisted Windows automation actions."""
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
+from datetime import datetime
 
 import pyautogui
 
 # Programs that focus mode is allowed to close.
 DISTRACTION_PROCESSES = ("Discord.exe", "Steam.exe")
+
+# A task with these words gets a coding workspace (VS Code).
+CODING_WORDS = re.compile(
+    r"\b(python|c\+\+|java|javascript|typescript|dsa|coding|code|git|github|"
+    r"program|programming|debug|algorithm|leetcode|sql|html|css|react|node|"
+    r"hackathon|api|function|script)\b",
+    re.IGNORECASE,
+)
+
+DOCUMENT_EXTENSIONS = (".pdf", ".docx")
+
+# Words that do not help a folder search.
+STOP_WORDS = {
+    "the",
+    "for",
+    "and",
+    "with",
+    "study",
+    "session",
+    "revision",
+    "notes",
+    "task",
+    "focus",
+    "today",
+    "tomorrow",
+    "exam",
+    "chapter",
+    "assignment",
+}
 
 # Windows media helper. It pauses the media sessions directly and reports
 # what happened, so focus mode does not depend on a keyboard media key.
@@ -169,21 +200,208 @@ def _close_processes() -> list:
     return closed
 
 
-def start_focus_mode(task_name: str, minutes: int) -> str:
-    """Pause media, close distractions, minimize windows, then open VS Code."""
+def detect_workspace_type(task_name: str) -> str:
+    """Return "coding" for code tasks, else "study".
+
+    This is the local fallback. The model can send its own choice in the plan.
+    """
+    text = task_name or ""
+    if CODING_WORDS.search(text):
+        return "coding"
+    return "study"
+
+
+def _coding_folder() -> str:
+    """Return an existing folder for code work, or ""."""
+    home = os.path.expanduser("~")
+    candidates = [
+        os.path.join(home, "Documents", "Code"),
+        os.path.join(home, "Documents", "Projects"),
+        os.path.join(home, "Documents", "GitHub"),
+        os.path.join(home, "Projects"),
+        os.path.join(home, "Code"),
+    ]
+    for path in candidates:
+        if os.path.isdir(path):
+            return path
+    return ""
+
+
+def _task_keywords(task_name: str) -> list:
+    """Return the useful words of a task name, for a file search."""
+    words = re.findall(r"[a-z0-9+#]{3,}", (task_name or "").lower())
+    found = []
+    for word in words:
+        if word not in STOP_WORDS and word not in found:
+            found.append(word)
+    return found[:5]
+
+
+def _search_roots() -> list:
+    """Return the folders that hold student material."""
+    home = os.path.expanduser("~")
+    roots = [os.path.join(home, "Documents"), os.path.join(home, "Downloads")]
+    return [path for path in roots if os.path.isdir(path)]
+
+
+def find_study_file(task_name: str) -> str:
+    """Return the newest PDF or Word file whose name has a task word.
+
+    The search runs on Documents and Downloads, two folder levels deep.
+    It returns "" when nothing matches.
+    """
+    keywords = _task_keywords(task_name)
+    if not keywords:
+        return ""
+
+    newest = ""
+    newest_time = 0.0
+    for root in _search_roots():
+        for folder, subdirs, files in os.walk(root):
+            depth = len(os.path.relpath(folder, root).split(os.sep))
+            if depth >= 2:
+                subdirs[:] = []
+            else:
+                subdirs[:] = [name for name in subdirs if not name.startswith((".", "$"))]
+            for name in files:
+                lower = name.lower()
+                if not lower.endswith(DOCUMENT_EXTENSIONS):
+                    continue
+                if not any(word in lower for word in keywords):
+                    continue
+                path = os.path.join(folder, name)
+                try:
+                    changed = os.path.getmtime(path)
+                except OSError:
+                    continue
+                if changed > newest_time:
+                    newest = path
+                    newest_time = changed
+    return newest
+
+
+def sanitize_name(task_name: str) -> str:
+    """Turn a task name into a safe file name part."""
+    safe = re.sub(r"[^A-Za-z0-9]+", "_", (task_name or "").strip()).strip("_")
+    return (safe[:40] or "study")
+
+
+def session_note_path(task_name: str) -> str:
+    """Return the scratchpad path for a task, and create its folder."""
+    folder = os.path.join(os.path.expanduser("~"), "Documents", "SankalpNotes")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, f"{sanitize_name(task_name)}_session.md")
+
+
+def write_session_note(task_name: str, minutes: int, starter_content: str = "") -> str:
+    """Write the study scratchpad with the date, task and starter steps.
+
+    Returns the file path, or "" when the file cannot be written.
+    """
+    try:
+        path = session_note_path(task_name)
+    except OSError:
+        return ""
+
+    today = datetime.now().strftime("%d %B %Y, %H:%M")
+    starters = (starter_content or "").strip()
+    if not starters:
+        starters = "1. \n2. \n3. "
+
+    text = (
+        f"# {task_name or 'Study'} session\n\n"
+        f"- Date: {today}\n"
+        f"- Task: {task_name or 'study'}\n"
+        f"- Planned: {minutes} minutes\n\n"
+        "## Starter steps\n\n"
+        f"{starters}\n\n"
+        "## Work notes\n\n"
+        "- \n\n"
+        "## Done\n\n"
+        "- [ ] Finish the task\n"
+    )
+    try:
+        with open(path, "w", encoding="utf-8") as note:
+            note.write(text)
+    except OSError:
+        return ""
+    return path
+
+
+def _startfile(path: str) -> bool:
+    """Open a file or folder with its default Windows program."""
+    opener = getattr(os, "startfile", None)
+    if opener is None or not path:
+        return False
+    try:
+        opener(path)
+        return True
+    except OSError:
+        return False
+
+
+def _open_coding_workspace() -> str:
+    """Open VS Code, in the coding folder when there is one."""
+    command, needs_shell = _vscode_command()
+    if command is None:
+        return "VS Code not found on this computer"
+
+    folder = _coding_folder()
+    try:
+        if folder:
+            subprocess.Popen(command + [folder], shell=needs_shell)
+            return f"VS Code opened in {os.path.basename(folder)}"
+        subprocess.Popen(command, shell=needs_shell)
+        return "VS Code opened"
+    except OSError:
+        return "VS Code could not start"
+
+
+def _open_study_workspace(task_name: str, minutes: int, starter_content: str) -> str:
+    """Open a matching textbook file, then the study scratchpad."""
+    parts = []
+
+    match = find_study_file(task_name)
+    if match:
+        if _startfile(match):
+            parts.append(f"opened {os.path.basename(match)}")
+        else:
+            parts.append(f"found {os.path.basename(match)} but could not open it")
+    else:
+        parts.append("no matching PDF or Word file in Documents or Downloads")
+
+    note = write_session_note(task_name, minutes, starter_content)
+    if note and _startfile(note):
+        parts.append(f"scratchpad ready: {os.path.basename(note)}")
+    else:
+        parts.append("the scratchpad could not open")
+
+    return "Study workspace: " + "; ".join(parts) + "."
+
+
+def start_focus_mode(
+    task_name: str,
+    minutes: int,
+    workspace_type: str = "auto",
+    starter_content: str = "",
+) -> str:
+    """Pause media, close distractions, then open the right workspace.
+
+    workspace_type is "coding" for code tasks, "study" for subjects, or
+    "auto" to pick from the task name.
+    """
     media = _pause_media()
     closed = _close_processes()
     minimized = _minimize_windows()
 
-    command, needs_shell = _vscode_command()
-    try:
-        if command is None:
-            code_status = "VS Code not found on this computer"
-        else:
-            subprocess.Popen(command, shell=needs_shell)
-            code_status = "VS Code opened"
-    except OSError:
-        code_status = "VS Code could not start"
+    kind = (workspace_type or "auto").strip().lower()
+    if kind not in ("coding", "study"):
+        kind = detect_workspace_type(task_name)
+
+    if kind == "coding":
+        workspace_status = _open_coding_workspace()
+    else:
+        workspace_status = _open_study_workspace(task_name, minutes, starter_content)
 
     if closed:
         close_status = "closed: " + ", ".join(closed)
@@ -199,7 +417,7 @@ def start_focus_mode(task_name: str, minutes: int) -> str:
 
     return (
         f"Focus mode on '{task_name}' for {minutes} min. "
-        f"{media_status}. {code_status}. {close_status}."
+        f"{media_status}. {workspace_status} {close_status}."
     )
 
 

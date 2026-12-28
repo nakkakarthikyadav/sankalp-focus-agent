@@ -2,7 +2,8 @@
 
 A Telegram bot that turns your voice into action on your Windows laptop.
 You say "Focus on physics for 30 minutes" or "Close this tab".
-The bot opens VS Code, closes Discord and Steam, and sends a Telugu voice check-in.
+The bot opens the right workspace for the subject, closes Discord and Steam,
+and sends a Telugu voice check-in.
 
 Built for the **Sarvam Year-End Hackathon**.
 Track: **Resolution 05 - Stop Procrastinating**.
@@ -39,7 +40,7 @@ Saaras v4 speech-to-text  (voice notes only)
 Sarvam 105B action router  ->  strict JSON plan
         |
         v
-Allowlisted local action  ->  VS Code, taskkill, Ctrl+W, Explorer
+Allowlisted local action  ->  VS Code, study PDF/scratchpad, taskkill, Ctrl+W, Explorer
         |
         v
 Telegram reply  +  optional Bulbul voice check-in
@@ -71,7 +72,8 @@ Bulbul and the podcast use `.wav` output. Telegram voice notes prefer OGG/Opus, 
 | --- | --- |
 | `/start` | Welcome message with the command list and the button menu |
 | `/help` | Button menu: 25m focus sprint, voice call, today's stats, dictate note |
-| Text: "Focus on maths for 30 minutes" | Prism triage, 105B router, VS Code opens, Discord and Steam close, voice check-in |
+| Text: "Focus on maths for 30 minutes" | Prism triage, 105B router, the study workspace opens, Discord and Steam close, voice check-in |
+| Text: "Focus on Python for 30 minutes" | Same path, but VS Code opens in your coding folder |
 | Text: "Close this tab" | The active browser tab closes |
 | Text: "Open my study folder" | Documents opens in Explorer |
 | Voice note | Saaras v4 transcribes, then the same action path runs |
@@ -97,6 +99,31 @@ A button starts focus mode and sends a voice check-in.
 | 🎙️ Dictate Note | `menu:dictate` | Turns dictate mode on or off |
 
 Every button goes through the same user ID lock as the commands.
+
+### Subject-aware workspace routing (Coding vs. STEM/Theory)
+
+The 105B router now also returns `"workspace_type": "coding"` or `"study"`, so focus mode
+opens the workspace that fits the subject instead of VS Code every time.
+
+| Task words | Workspace type | What opens |
+| --- | --- | --- |
+| Python, C, Java, DSA, git, code, project | `coding` | VS Code, in `Documents\Code` when that folder exists |
+| Physics, Math, Chemistry, theory, exam, notes | `study` | The newest matching `.pdf` or `.docx` from Documents or Downloads, then a session scratchpad |
+
+When the model sends no type, `actions.detect_workspace_type()` picks one from the task words.
+Any task without a coding word becomes a study task.
+
+For a study task, focus mode makes `Documents\SankalpNotes\<task>_session.md`.
+The file holds the date, the task, the minutes and the three starter steps, so the screen
+shows real problems at once. It opens with the default Windows program, like Notepad or Word.
+
+### Starter steps that match the subject
+
+`generate_micro_starters()` asks Sarvam 105B for three 5-minute steps that fit the topic:
+a named formula or numerical for Physics or Chemistry, a sum for Math, a function or loop
+for coding, and real questions for theory. The answer is capped at 600 tokens, because a
+cut answer can come back empty. An empty answer is logged with the full response, and the
+three local steps fill the gap, so the user always gets three steps.
 
 ### 8:00 AM voice briefing
 
@@ -127,7 +154,7 @@ The model cannot run shell commands. It can only name one action from the list i
 
 | Function | What it runs |
 | --- | --- |
-| `start_focus_mode(task, minutes)` | `subprocess.Popen(["code"])`, then `taskkill /F /IM Discord.exe` and `taskkill /F /IM Steam.exe` |
+| `start_focus_mode(task, minutes, workspace_type, starter_content)` | Pauses media, minimizes windows, runs `taskkill /F /IM Discord.exe` and `taskkill /F /IM Steam.exe`, then opens the coding or study workspace |
 | `close_distraction_tab()` | `pyautogui.hotkey("ctrl", "w")`, one time |
 | `open_study_folder(path=None)` | `subprocess.Popen(["explorer", ...])`, default is `Documents` |
 
@@ -232,11 +259,26 @@ with the saved deadlines and yesterday's focus streak.
 **Day 4 - Prism triage, Mayura translate, dictate and podcast**
 SankalpFocus adds fast triage, translation to Indian languages, hands-free Markdown notes, and audio briefings.
 
+**Day 4b - Subject-aware workspace routing**
+Focus mode picks a coding or a study workspace from the task. Study tasks get the matching
+PDF, a fresh `SankalpNotes` scratchpad with the three starter steps, and a proof-of-work
+check that accepts equations and notes instead of asking for VS Code.
+
 **Day 5 - Polish and demo**
 Better prompts for Indian language code-mix. Error handling and rate limits.
 Record the demo video and finish the submission.
 
 ---
+
+## Proof of work at the end of a sprint
+
+When the timer ends, the bot takes one screenshot, reads the screen text with Document AI,
+and asks Sarvam 105B if the screen shows work on this task. The screenshot is deleted at once.
+
+- A coding task passes with an editor, code, or a terminal.
+- A study task passes with equations, notes, a textbook PDF, or the `SankalpNotes` scratchpad.
+  VS Code is not needed.
+- Games, YouTube, Instagram, WhatsApp and an empty desktop do not pass.
 
 ## Limits today
 
