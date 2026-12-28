@@ -21,6 +21,7 @@ import io
 import json
 import logging
 import os
+import secrets
 import re
 import time
 import wave
@@ -160,7 +161,7 @@ def speak_checkin_bulbul(text: str, target_lang: str = "te-IN") -> str:
         raise SarvamSuiteError("speak_checkin_bulbul needs some text to speak.")
 
     folder = ensure_notes_dir()
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + secrets.token_hex(6)
     out_path = os.path.join(folder, f"checkin_{stamp}.wav")
 
     try:
@@ -446,7 +447,7 @@ def dictate_study_note(audio_path: str, title: str = "StudyNote") -> str:
 
     language = getattr(response, "language_code", "") or "unknown"
     folder = ensure_notes_dir()
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + secrets.token_hex(6)
     safe_title = "".join(c for c in title if c.isalnum() or c in " -_").strip() or "StudyNote"
     out_path = os.path.join(folder, f"{safe_title}_{stamp}.md")
 
@@ -487,7 +488,7 @@ def generate_study_podcast_script(topic_text: str) -> str:
     script = _write_podcast_script(source)
 
     folder = ensure_notes_dir()
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + secrets.token_hex(6)
     script_path = os.path.join(folder, f"podcast_script_{stamp}.md")
     audio_path = os.path.join(folder, f"podcast_{stamp}.wav")
 

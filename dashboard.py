@@ -79,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send({}, status=404)
 
-    def recording(self):
+    def recording(self, samples):
         if self.server.demo or self.headers.get("Content-Type") != "application/octet-stream":
             return self.send({}, status=403)
         uid = self.server.uid
@@ -89,10 +89,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(
                 {"error": "Question changed. Record again for the new question."}, status=409
             )
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            size = 0
+        size = len(samples)
         if not 8000 <= size <= 960000 or size % 2:
             return self.send({"error": "Record a short phrase of up to 30 seconds."}, status=400)
         if not self.server.voice_lock.acquire(blocking=False):
@@ -100,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             from sarvam_suite import transcribe_recording
 
-            text = transcribe_recording(self.rfile.read(size))
+            text = transcribe_recording(samples)
         except Exception:
             return self.send(
                 {"error": "Transcription unavailable. Retry or type your answer."}, status=502
@@ -114,19 +111,30 @@ class Handler(BaseHTTPRequestHandler):
         self.send({"text": text})
 
     def do_POST(self):
+        # Windows may reset a connection if the server closes it with unread input.
+        # Consume a bounded body before returning any validation errors.
+        self.connection.settimeout(10)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= size <= 1024 * 1024:
+                return self.send({"error": "Payload too large."}, status=413)
+            payload = self.rfile.read(size)
+            if len(payload) != size:
+                raise ValueError
+        except (ValueError, TimeoutError):
+            return self.send({"error": "Invalid upload."}, status=400)
         route = self.route()
         if not route or self.headers.get("Origin") != "http://" + self.server.host:
             return self.send({}, status=403)
         if route == "transcribe":
-            return self.recording()
+            return self.recording(payload)
         if self.headers.get("Content-Type") != "application/json":
             return self.send({}, status=403)
         uid = self.server.uid
         try:
-            size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 32000:
                 raise ValueError("Invalid request length.")
-            body = json.loads(self.rfile.read(size))
+            body = json.loads(payload)
             if not isinstance(body, dict):
                 raise ValueError("Expected a JSON object.")
             if route == "save":

@@ -1,6 +1,7 @@
 """Safe, allowlisted Windows automation actions."""
 
 import os
+import secrets
 import re
 import shutil
 import subprocess
@@ -373,7 +374,7 @@ def session_note_path(task_name: str) -> str:
     """Return the scratchpad path for a task, and create its folder."""
     folder = os.path.join(os.path.expanduser("~"), "Documents", "SankalpNotes")
     os.makedirs(folder, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + secrets.token_hex(6)
     return os.path.join(folder, f"{sanitize_name(task_name)}_{stamp}.md")
 
 
@@ -405,7 +406,7 @@ def write_session_note(task_name: str, minutes: int, starter_content: str = "") 
         "- [ ] Finish the task\n"
     )
     try:
-        with open(path, "w", encoding="utf-8") as note:
+        with open(path, "x", encoding="utf-8") as note:
             note.write(text)
     except OSError:
         return ""

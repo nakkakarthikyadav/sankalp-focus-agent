@@ -107,6 +107,18 @@ class Store(unittest.TestCase):
         self.assertIsNone(study.activity("notes", "Physics"))
         self.assertEqual(study.activity("Netflix", "Art"), "Netflix")
 
+    def test_two_notes_in_one_clock_tick(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(actions.os.path, "expanduser", return_value=folder),
+            patch.object(actions, "datetime") as clock,
+        ):
+            clock.now.return_value.strftime.return_value = "same_time"
+            first = actions.write_session_note("Motion", 25, "original")
+            second = actions.write_session_note("Motion", 25, "second")
+            self.assertIn("original", Path(first).read_text(encoding="utf-8"))
+            self.assertIn("second", Path(second).read_text(encoding="utf-8"))
+
     def test_safe_windows_defaults(self):
         with (
             patch.dict(actions.os.environ, {"ALLOW_FORCE_CLOSE": "0", "ALLOW_CLOSE_TAB": "0"}),
