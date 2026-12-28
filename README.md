@@ -16,6 +16,15 @@ Download [SankalpFocus.html](demo/SankalpFocus.html) and open it in a modern bro
 
 The standalone sample uses browser storage when available. It makes no API calls. The sample transcript and hints are examples. The recording shows this offline version. To try the Python dashboard with a separate local sample database, run `python dashboard.py` from this folder. This also works without credentials or third-party packages.
 
+## Windows demo check
+
+1. Use Python 3.12 and run **test-windows.cmd** from the extracted folder. It uses the same local `.env` as the bot. On a new setup, enter your own settings when Notepad opens. Never paste keys into a chat or commit them.
+2. The launcher installs dependencies and runs the offline tests in a separate process. It then checks the Telegram bot identity, webhook and private chat without sending messages, and spends Sarvam credits on sample text, generated Telugu speech and [a physics worksheet](demo/Physics.pdf). It never opens your microphone or uploads personal files. If the private chat check fails, press **Start** in the bot chat and check the numeric user ID.
+3. Start **run-windows.cmd** once. Send [Physics.pdf](demo/Physics.pdf) to the bot as a file. Check for three questions, tap **Focus 25 min** and try **Answer by voice** in Chrome. The browser asks for microphone permission. You can listen, cancel or send up to 30 seconds to Sarvam. The server wraps the recording in a WAV in memory. Check the transcript and save it.
+4. In Telegram, send `/resume`. The question should now be about the 5 kg bag. Tap **Answer**, send a voice note, correct it and save. Download via `/notes`. Test a relevant YouTube lesson and an unrelated tab, then choose **Take me back** and save the final answer. Send `/stop` and check the return-to-save time. Confirm all three answers in the export.
+
+For local tests without external service calls, run `python verify_laptop.py` after installing dependencies. To run the live checks separately use `python verify_laptop.py --live`. These checks cannot detect a second long-polling process, so close duplicate bot instances.
+
 ## Run the Telegram bot
 
 Use Python 3.12 on Windows 10 or 11 for the full experience. On Linux or macOS the worksheet, dashboard and timer are available without Windows control. Use one running instance per bot token and a dedicated working folder per student.
@@ -87,7 +96,7 @@ During answer capture, voice and text bypass the laptop command router. A versio
 
 ## Development and checks
 
-Run `python -m unittest discover -s tests -v` after installing dependencies. The suite uses temporary databases, local HTTP requests and simulated external services. Run `python build_demo.py` after editing the dashboard to rebuild the offline HTML.
+Run `python -m unittest discover -s tests -v` after installing dependencies. GitHub Actions runs this suite on Windows. The optional browser check uses a synthetic microphone. Install Playwright and Chromium with `python -m pip install playwright` and `python -m playwright install chromium`, then run `python checks/browser_voice.py`. The suite uses temporary databases, local HTTP requests and simulated external services. Run `python build_demo.py` after editing the dashboard to rebuild the offline HTML.
 
 The bot and timers live in `bot.py`. Telegram worksheet controls live in `tutor.py`. The shared study logic is in `study.py` and `db.py`. The local dashboard uses `dashboard.py` and `web/`. Sarvam and Windows adapters live in `sarvam_suite.py` and `actions.py`.
 

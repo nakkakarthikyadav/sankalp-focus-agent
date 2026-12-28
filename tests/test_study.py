@@ -89,6 +89,18 @@ class Store(unittest.TestCase):
         self.assertEqual(suite.validate_sheet(text, None)[3], ["1. Define force.  [p. 2]"])
         self.assertFalse(suite.validate_sheet("No questions", {})[3])
 
+    def test_rejected_document_does_not_poll_until_timeout(self):
+        client = Mock()
+        client.doc_ai.parse.return_value.job_id = "test"
+        client.doc_ai.get_status.return_value.status = "rejected"
+        with (
+            patch.object(suite, "get_client", return_value=client),
+            patch.object(suite.time, "sleep", side_effect=AssertionError),
+        ):
+            with self.assertRaisesRegex(suite.SarvamSuiteError, "rejected"):
+                suite.worksheet(str(Path(__file__).resolve().parents[1] / "demo" / "Physics.pdf"))
+        client.doc_ai.get_results.assert_not_called()
+
     def test_activity(self):
         self.assertIsNone(study.activity("Newton's second law - YouTube", "Newton’s laws"))
         self.assertEqual(study.activity("Cricket highlights - YouTube", "Physics"), "YouTube")

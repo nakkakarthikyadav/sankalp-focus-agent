@@ -34,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         )
         self.send_header("Content-Length", str(len(payload)))
         if mime.startswith("text/markdown"):
@@ -79,13 +79,47 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send({}, status=404)
 
+    def recording(self):
+        if self.server.demo or self.headers.get("Content-Type") != "application/octet-stream":
+            return self.send({}, status=403)
+        uid = self.server.uid
+        key = self.headers.get("X-Question")
+        data = study.current(uid)
+        if not data or data["key"] != key or not data["next"]:
+            return self.send(
+                {"error": "Question changed. Record again for the new question."}, status=409
+            )
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if not 8000 <= size <= 960000 or size % 2:
+            return self.send({"error": "Record a short phrase of up to 30 seconds."}, status=400)
+        if not self.server.voice_lock.acquire(blocking=False):
+            return self.send({"error": "Another recording is being processed."}, status=429)
+        try:
+            from sarvam_suite import transcribe_recording
+
+            text = transcribe_recording(self.rfile.read(size))
+        except Exception:
+            return self.send(
+                {"error": "Transcription unavailable. Retry or type your answer."}, status=502
+            )
+        finally:
+            self.server.voice_lock.release()
+        if not text:
+            return self.send({"error": "No words detected. Try recording again."}, status=422)
+        if study.current(uid)["key"] != key:
+            return self.send({"error": "Question changed. Please start again."}, status=409)
+        self.send({"text": text})
+
     def do_POST(self):
         route = self.route()
-        if (
-            not route
-            or self.headers.get("Origin") != "http://" + self.server.host
-            or self.headers.get("Content-Type") != "application/json"
-        ):
+        if not route or self.headers.get("Origin") != "http://" + self.server.host:
+            return self.send({}, status=403)
+        if route == "transcribe":
+            return self.recording()
+        if self.headers.get("Content-Type") != "application/json":
             return self.send({}, status=403)
         uid = self.server.uid
         try:
@@ -118,6 +152,7 @@ def serve(uid, demo=False):
     server.host = f"127.0.0.1:{server.server_port}"
     server.prefix = "/" + secrets.token_urlsafe(24) + "/"
     server.url = "http://" + server.host + server.prefix
+    server.voice_lock = threading.Lock()
     server.uid = uid
     server.demo = demo
     threading.Thread(target=server.serve_forever, daemon=True).start()

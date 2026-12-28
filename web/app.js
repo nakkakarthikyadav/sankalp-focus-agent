@@ -82,7 +82,9 @@ function render(response) {
   el("room").hidden = el("export").hidden = !sheet;
   el("reset").hidden = !demo;
   el("status").textContent = demo
-    ? response.temporary ? "Temporary sample · Download before leaving" : "Local sample · No API calls"
+    ? response.temporary
+      ? "Temporary sample · Download before leaving"
+      : "Local sample · No API calls"
     : "Private · Synced with Telegram";
   if (!sheet) return;
   tick();
@@ -90,6 +92,10 @@ function render(response) {
   el("greeting").textContent = sheet.greeting;
   el("english").textContent = english[sheet.coach];
   if (!changed) return;
+  if (el("mic").open) {
+    el("mic").close();
+    toast("The question changed. Recording cancelled.");
+  }
   if (input.value && !busy)
     toast("Your worksheet changed in Telegram. Showing the latest question.");
   input.value = "";
@@ -140,9 +146,7 @@ async function sync(path = "state", body, message) {
 }
 el("reset").onclick = () => {
   if (
-    confirm(
-      "Start a fresh sample? The current sample will no longer be shown.",
-    )
+    confirm("Start a fresh sample? The current sample will no longer be shown.")
   )
     sync("sample", {});
 };
@@ -178,12 +182,7 @@ el("voice").onclick = () => {
     input.focus();
     return;
   }
-  if (!demo) {
-    el("help").hidden = false;
-    el("help").textContent =
-      "Send /answer in Telegram, then a short voice note. Review and tap Save there to update this sheet.";
-    return;
-  }
+  if (!demo) return recordAnswer(sheet);
   if (input.value && !confirm("Replace your draft with an example transcript?"))
     return;
   input.value = [

@@ -483,3 +483,29 @@ footer {
     font-size: 27px;
   }
 }
+#mic {
+  max-width: min(92vw, 490px);
+  color: var(--ink);
+}
+#mic::backdrop {
+  background: rgba(9, 37, 32, 0.55);
+}
+#mic p {
+  line-height: 1.5;
+  margin: 18px 0;
+}
+#mic-info {
+  color: #974523;
+  font-weight: 600;
+}
+#mic small {
+  display: block;
+  margin-top: 20px;
+}
+#mic audio {
+  width: 100%;
+}
+#record.active {
+  background: #923a24;
+  color: white;
+}

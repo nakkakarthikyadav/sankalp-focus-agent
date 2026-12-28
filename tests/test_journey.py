@@ -308,6 +308,63 @@ class Journey(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.user_data[71]["last_session_id"], second)
         await self.feed("/stop")
 
+    async def test_private_recording_is_only_a_draft(self):
+        await self.feed("/sample")
+        sheet = study.current(71)
+        headers = {
+            "Origin": "http://" + self.srv.host,
+            "X-Question": sheet["key"],
+            "Content-Type": "application/octet-stream",
+        }
+        pcm = bytes(32000)
+        wrong = dict(headers, Origin="https://example.org")
+        self.assertEqual(
+            (await self.http.post("transcribe", content=pcm, headers=wrong)).status_code, 403
+        )
+        for invalid in (b"", bytes(8201), bytes(960002)):
+            response = await self.http.post("transcribe", content=invalid, headers=headers)
+            self.assertEqual(response.status_code, 400)
+        self.assertFalse(self.services.calls)
+        self.services.fail_voice = True
+        failed = await self.http.post("transcribe", content=pcm, headers=headers)
+        self.assertEqual(failed.status_code, 502)
+        self.services.fail_voice = False
+        good = await self.http.post("transcribe", content=pcm, headers=headers)
+        self.assertIn("జడత్వం", good.json()["text"])
+        self.assertEqual(study.current(71)["done"], 0)
+        study.change(71, sheet["key"], "Confirmed on phone")
+        stale = await self.http.post("transcribe", content=pcm, headers=headers)
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(self.services.calls, ["/speech-to-text"] * 2)
+
+    async def test_recording_disabled_for_sample_server(self):
+        await self.feed("/sample")
+        self.srv.demo = True
+        headers = {
+            "Origin": "http://" + self.srv.host,
+            "X-Question": study.current(71)["key"],
+            "Content-Type": "application/octet-stream",
+        }
+        response = await self.http.post("transcribe", content=bytes(32000), headers=headers)
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(self.services.calls)
+
+    async def test_telegram_ignores_foreign_users_and_groups(self):
+        for uid, chat in [(91, 91), (71, -100)]:
+            msg = {
+                "message_id": 1,
+                "date": 1700000000,
+                "chat": {"type": "group" if chat < 0 else "private", "id": chat},
+                "from": dict(USER, id=uid),
+                "text": "/sample",
+                "entities": [{"type": "bot_command", "offset": 0, "length": 7}],
+            }
+            await self.app.process_update(
+                Update.de_json({"update_id": 1, "message": msg}, self.app.bot)
+            )
+        self.assertFalse(self.services.sent)
+        self.assertIsNone(study.current(71))
+
 
 @unittest.skipUnless(os.name == "nt", "Requires Windows")
 class WindowsTests(unittest.TestCase):

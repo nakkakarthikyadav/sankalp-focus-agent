@@ -48,7 +48,7 @@ NOTES_DIR = os.path.join(os.path.expanduser("~"), "Documents", "SankalpNotes")
 # Bulbul accepts a short text per request. Longer text is split and joined.
 TTS_CHUNK_CHARS = 450
 
-DOC_TERMINAL_STATES = {"completed", "partially_completed", "failed", "cancelled"}
+DOC_TERMINAL_STATES = {"completed", "partially_completed", "failed", "cancelled", "rejected"}
 DOC_POLL_SECONDS = 3
 DOC_TIMEOUT_SECONDS = 180
 
@@ -905,3 +905,19 @@ def validate_sheet(text, result):
     if due not in text:
         due = ""
     return field("title", 90) or "Assignment", due, field("topics", 400), questions
+
+
+def transcribe_recording(samples: bytes) -> str:
+    """Wrap short mono PCM from the private dashboard in WAV, entirely in memory."""
+    if not 8000 <= len(samples) <= 960000 or len(samples) % 2:
+        raise ValueError("Expected 0.25 to 30 seconds of 16 kHz mono PCM.")
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as clip:
+        clip.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        clip.writeframes(samples)
+    response = get_client().speech_to_text.transcribe(
+        file=("answer.wav", audio.getvalue(), "audio/wav"),
+        model="saaras:v4",
+        mode="transcribe",
+    )
+    return (response.transcript or "").strip()

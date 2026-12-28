@@ -489,6 +489,32 @@ footer {
     font-size: 27px;
   }
 }
+#mic {
+  max-width: min(92vw, 490px);
+  color: var(--ink);
+}
+#mic::backdrop {
+  background: rgba(9, 37, 32, 0.55);
+}
+#mic p {
+  line-height: 1.5;
+  margin: 18px 0;
+}
+#mic-info {
+  color: #974523;
+  font-weight: 600;
+}
+#mic small {
+  display: block;
+  margin-top: 20px;
+}
+#mic audio {
+  width: 100%;
+}
+#record.active {
+  background: #923a24;
+  color: white;
+}
 </style>
 
 
@@ -547,6 +573,17 @@ footer {
     </div>
     <footer><span>Student answers · Ungraded</span><span id="status"></span></footer>
   </section>
+  <dialog id="mic" class="card" aria-labelledby="mic-title">
+    <div class="row"><h3 id="mic-title">Answer by voice</h3><button id="discard">Cancel</button></div>
+    <p id="mic-question"></p>
+    <p id="mic-info" role="status"></p>
+    <audio id="listen" controls hidden></audio>
+    <div class="row controls">
+      <button id="record" class="btn">Start recording</button>
+      <button id="transcribe" class="btn primary" hidden>Send to Sarvam</button>
+    </div>
+    <small>Audio stays on this laptop until you send it for transcription. You can edit the words before saving.</small>
+  </dialog>
   <div id="notice" role="status" hidden></div>
 </main>
 <script>
@@ -723,7 +760,9 @@ function render(response) {
   el("room").hidden = el("export").hidden = !sheet;
   el("reset").hidden = !demo;
   el("status").textContent = demo
-    ? response.temporary ? "Temporary sample · Download before leaving" : "Local sample · No API calls"
+    ? response.temporary
+      ? "Temporary sample · Download before leaving"
+      : "Local sample · No API calls"
     : "Private · Synced with Telegram";
   if (!sheet) return;
   tick();
@@ -731,6 +770,10 @@ function render(response) {
   el("greeting").textContent = sheet.greeting;
   el("english").textContent = english[sheet.coach];
   if (!changed) return;
+  if (el("mic").open) {
+    el("mic").close();
+    toast("The question changed. Recording cancelled.");
+  }
   if (input.value && !busy)
     toast("Your worksheet changed in another tab. Showing the latest question.");
   input.value = "";
@@ -781,9 +824,7 @@ async function sync(path = "state", body, message) {
 }
 el("reset").onclick = () => {
   if (
-    confirm(
-      "Start a fresh sample? This clears your current sample answers in this browser.",
-    )
+    confirm("Start a fresh sample? This clears your current sample answers in this browser.")
   )
     sync("sample", {});
 };
@@ -819,12 +860,7 @@ el("voice").onclick = () => {
     input.focus();
     return;
   }
-  if (!demo) {
-    el("help").hidden = false;
-    el("help").textContent =
-      "Send /answer in Telegram, then a short voice note. Review and tap Save there to update this sheet.";
-    return;
-  }
+  if (!demo) return recordAnswer(sheet);
   if (input.value && !confirm("Replace your draft with an example transcript?"))
     return;
   input.value = [
