@@ -130,7 +130,9 @@ def _triage_with_chat(text: str) -> str:
                 {"role": "user", "content": text},
             ],
             temperature=0.0,
-            max_tokens=10,
+            max_tokens=20,
+            # Thinking mode uses the token budget and leaves content empty.
+            reasoning_effort=None,
         )
         answer = (response.choices[0].message.content or "").strip().upper()
     except Exception as exc:
@@ -396,6 +398,8 @@ def _summarise_assignment(text: str) -> str:
                 {"role": "user", "content": text[:12000]},
             ],
             temperature=0.2,
+            max_tokens=1200,
+            reasoning_effort=None,
         )
         summary = (response.choices[0].message.content or "").strip()
     except Exception as exc:
@@ -509,6 +513,8 @@ def _write_podcast_script(source: str) -> str:
                 {"role": "user", "content": source[:12000]},
             ],
             temperature=0.4,
+            max_tokens=1500,
+            reasoning_effort=None,
         )
         script = (response.choices[0].message.content or "").strip()
     except Exception as exc:
@@ -585,6 +591,8 @@ def extract_deadlines(summary: str) -> list:
                 {"role": "user", "content": body[:8000]},
             ],
             temperature=0.0,
+            max_tokens=600,
+            reasoning_effort=None,
         )
         content = (response.choices[0].message.content or "").strip()
     except Exception as exc:
@@ -914,6 +922,8 @@ def call_coach_reply(history: list, user_text: str) -> dict:
             model="sarvam-105b",
             messages=messages,
             temperature=0.4,
+            max_tokens=600,
+            reasoning_effort=None,
         )
         content = (response.choices[0].message.content or "").strip()
     except Exception as exc:
