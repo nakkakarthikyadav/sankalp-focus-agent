@@ -200,7 +200,12 @@ def extract_json(text) -> dict:
 def normalize_plan(data: dict) -> dict:
     """Force the plan into the allowlisted shape."""
     action = data.get("action", "chat")
-    if action not in {"start_focus", "close_tab", "open_folder", "chat"}:
+    if not isinstance(action, str) or action not in {
+        "start_focus",
+        "close_tab",
+        "open_folder",
+        "chat",
+    }:
         action = "chat"
 
     task_name = data.get("task_name", "")
@@ -210,7 +215,7 @@ def normalize_plan(data: dict) -> dict:
     minutes = data.get("minutes", 25)
     try:
         minutes = int(minutes)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         minutes = 25
 
     reply = data.get("reply", "Chalo, focus time!")
@@ -272,19 +277,40 @@ async def ask_sarvam(user_text: str, triage_label: str = "UNKNOWN") -> dict:
     raise RuntimeError(f"Sarvam chat failed: {last_error}") from last_error
 
 
+def command_words(text: str) -> str:
+    normalized = " ".join(text.casefold().split()).strip(" .!,?")
+    return re.sub(r"^(?:(?:can|could|would) you )?(?:please[, ]+)?", "", normalized)
+
+
+def explicit_tab_close(text: str) -> bool:
+    # Ctrl+W may discard work. A model label alone is insufficient.
+    return bool(
+        re.fullmatch(
+            r"(?:close (?:(?:this|the|my) )?(?:(?:active|current|browser) )?tab|"
+            r"band karo tab|(?:ye |is |ee )?tab(?: ni)? (?:band karo|close (?:chey|cheyyi|cheyandi))|"
+            r"(?:ఈ )?ట్యాబ్(?:ను)? (?:మూసేయి|మూసివేయి|మూసేయండి)|(?:यह )?टैब बंद करो)(?: please)?",
+            command_words(text),
+        )
+    )
+
+
+def no_action() -> dict:
+    return {"action": "chat", "reply": "I left your workspace unchanged. Try /help or /resume."}
+
+
 def fallback_plan(user_text: str) -> dict:
     """Build a safe plan without the model, so a voice command still works."""
     text = " ".join((user_text or "").split())
-    lower = text.lower()
+    lower = command_words(text)
 
-    if "tab" in lower and ("close" in lower or "band" in lower):
+    if explicit_tab_close(text):
         return {
             "action": "close_tab",
             "task_name": "",
             "minutes": 25,
             "reply": "Closing the active tab.",
         }
-    if "folder" in lower and "open" in lower:
+    if re.fullmatch(r"open (?:(?:my|the) )?(?:study |documents )?folder", lower):
         return {
             "action": "open_folder",
             "task_name": "",
@@ -292,29 +318,25 @@ def fallback_plan(user_text: str) -> dict:
             "reply": "Opening your study folder.",
         }
 
-    if not re.search(r"\b(focus|sprint|timer|study)\b", lower):
-        return {"action": "chat", "reply": "I couldn’t understand that. Try /help or /resume."}
-    minutes = 25
-    match = re.search(r"(\d{1,3})\s*(?:min\b|mins\b|minute)", lower)
-    if match:
-        minutes = max(1, min(180, int(match.group(1))))
-
-    # Take the task after "on" first, then after "for" or "about".
-    match = re.search(r"\bon\s+(.+)$", text, re.IGNORECASE)
-    if match is None:
-        match = re.search(r"\b(?:for|about)\s+(.+)$", text, re.IGNORECASE)
-    task = match.group(1) if match else text
-    task = re.sub(r"\b\d{1,3}\s*(?:min|mins|minute|minutes)\b", " ", task, flags=re.IGNORECASE)
-    task = re.sub(
-        r"\b(?:please|lock me|lock|start|focus|on|for|me|my)\b", " ", task, flags=re.IGNORECASE
+    duration = r"\b(\d+)\s*-?\s*min(?:ute)?s?\b"
+    match = re.search(duration, lower)
+    minutes = min(180, max(1, int(match[1][:4]))) if match else 25
+    # Remove time before parsing the topic, including "Study X for 20 minutes"
+    # and "Start a 10-minute timer for X".
+    command = re.sub(r"(?:\bfor\s+)?" + duration, " ", lower)
+    command = " ".join(command.split())
+    prefix = re.match(
+        r"^(?:(?:start|set) (?:a |my )?)?(?:focus|sprint|timer|study)\b"
+        r"(?: mode\b)?(?: (?:on|for|about)\b)?",
+        command,
     )
-    task = " ".join(task.split()).strip(" .,!-:")
-    if not task:
-        task = "study"
+    if not prefix or re.search(r"\b(?:not|never|don['’]?t|cancel|stop)\b", lower):
+        return no_action()
+    task = command[prefix.end() :].strip(" .,!-:")[:60] or "study"
 
     return {
         "action": "start_focus",
-        "task_name": task[:60],
+        "task_name": task,
         "minutes": minutes,
         "reply": f"Chalo, {minutes} minutes deep focus on {task}.",
     }
@@ -324,7 +346,14 @@ async def plan_for_text(user_text: str) -> dict:
     """Ask Sarvam for a plan. Use a local rule if the model fails."""
     label = await triage_text(user_text)
     try:
-        return await ask_sarvam(user_text, label)
+        plan = await ask_sarvam(user_text, label)
+        if plan["action"] == "close_tab" and not explicit_tab_close(user_text):
+            return no_action()
+        if plan["action"] != "chat" and re.match(
+            r"^(?:i )?(?:do not|don['’]?t|never)\b", command_words(user_text)
+        ):
+            return no_action()
+        return plan
     except Exception:
         logger.exception("Sarvam plan failed, using the local plan")
         return fallback_plan(user_text)

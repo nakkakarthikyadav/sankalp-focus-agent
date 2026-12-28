@@ -271,7 +271,12 @@ async def dispatch(context, msg, uid, action, key):
         await msg.reply_text("Draft cancelled.")
         return
     elif action == "resume" or not data:
-        pass
+        if data and draft.get("key") == data["key"]:
+            kind = "correction" if draft["edit"] else "answer"
+            await show(
+                msg, uid, f"Your {kind} is still open. Send a replacement or /cancel to exit."
+            )
+            return
     elif key and key != data["key"]:
         raise study.Stale("This question changed. Send /resume.")
     elif action in ("export", "notes"):
@@ -286,6 +291,16 @@ async def dispatch(context, msg, uid, action, key):
             )
             return
         if action in ("25", "45"):
+            sid = state.get("last_session_id")
+            if (
+                sid
+                and state.get("last_sheet_id") == data["id"]
+                and state.get("last_minutes") == int(action)
+                and context.job_queue
+                and context.job_queue.get_jobs_by_name(f"focus-{sid}")
+            ):
+                await show(msg, uid, "Your sprint is already running. Use /stop to end it.")
+                return
             info = await context.bot_data["begin"](
                 context, uid, data["title"], int(action), "study", sheet=data
             )

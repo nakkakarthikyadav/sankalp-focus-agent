@@ -237,6 +237,82 @@ class Journey(unittest.IsolatedAsyncioTestCase):
         if self.services.errors:
             raise self.services.errors[0]
 
+    async def test_double_sprint_tap_does_not_reset_timer(self):
+        await self.feed("/sample")
+        start = self.services.keyboard("work:25:")
+        with patch.object(
+            actions, "start_focus_mode", return_value="Simulated workspace"
+        ) as launch:
+            await self.feed(button=start)
+            sid = self.app.user_data[71]["last_session_id"]
+            await self.feed(button=start)
+            self.assertEqual(self.app.user_data[71]["last_session_id"], sid)
+            launch.assert_called_once()
+            await self.feed("/stop")
+            await self.feed(button=start)
+            self.assertNotEqual(self.app.user_data[71]["last_session_id"], sid)
+
+    async def test_resume_preserves_unconfirmed_answer(self):
+        await self.feed("/sample")
+        await self.feed("/answer")
+        await self.feed("draft in progress")
+        save = self.services.keyboard("work:save:")
+        await self.feed("/resume")
+        await self.feed(button=save)
+        self.assertEqual(study.current(71)["questions"][0]["answer"], "draft in progress")
+
+    async def test_old_preview_after_restart_cannot_save(self):
+        await self.feed("/sample")
+        await self.feed("/answer")
+        await self.feed("unconfirmed")
+        save = self.services.keyboard("work:save:")
+        await self.close_app()
+        await self.boot()
+        await self.feed(button=save)
+        self.assertEqual(study.current(71)["done"], 0)
+        self.assertIn("expired", self.services.sent[-1][1]["text"])
+
+    async def test_worksheet_switch_cancels_draft(self):
+        await self.feed("/sample")
+        await self.feed("/answer")
+        await self.feed("old worksheet")
+        save = self.services.keyboard("work:save:")
+        await self.feed("/new Define momentum.")
+        await self.feed(button=save)
+        self.assertEqual(study.current(71)["done"], 0)
+        self.assertEqual(study.current(71)["next"], "Define momentum.")
+
+    async def test_retry_invalidates_first_save_button(self):
+        await self.feed("/sample")
+        await self.feed("/answer")
+        await self.feed("discard me")
+        save = self.services.keyboard("work:save:")
+        await self.feed(button=self.services.keyboard("work:retry:"))
+        await self.feed(button=save)
+        self.assertEqual(study.current(71)["done"], 0)
+        await self.feed("keep me")
+        await self.feed(button=self.services.keyboard("work:save:"))
+        self.assertEqual(study.current(71)["questions"][0]["answer"], "keep me")
+
+    async def test_simultaneous_dashboard_saves_commit_exactly_once(self):
+        await self.feed("/sample")
+        key = study.current(71)["key"]
+
+        async def save(index):
+            return await self.http.post(
+                "save",
+                json={"key": key, "answer": f"answer {index}"},
+                headers={"Origin": "http://" + self.srv.host},
+            )
+
+        results = await asyncio.gather(*(save(i) for i in range(8)))
+        self.assertEqual(sorted(r.status_code for r in results), [200] + [409] * 7)
+        winner = next(i for i, r in enumerate(results) if r.status_code == 200)
+        data = study.current(71)
+        self.assertEqual(data["done"], 1)
+        self.assertEqual(data["questions"][0]["answer"], f"answer {winner}")
+        self.assertEqual(data["next"], study.SAMPLE[1])
+
     async def test_assignment_to_export(self):
         services = self.services
         await self.feed("/start")
@@ -380,3 +456,77 @@ class WindowsTests(unittest.TestCase):
             note = actions.write_session_note("Physics", 25, "జడత్వం")
             self.assertIn("జడత్వం", Path(note).read_text(encoding="utf-8"))
             self.assertNotEqual(actions.write_session_note("Physics", 25, "next"), note)
+
+
+class CommandRouting(unittest.IsolatedAsyncioTestCase):
+    def test_offline_non_commands_do_not_move_the_desktop(self):
+        for text in (
+            "Don't close this tab",
+            "Which database tables are closed?",
+            "Can you explain a study?",
+            "I don't want to start a timer",
+            "never open my study folder",
+            "Should I open a folder to study?",
+            "How does a timer work?",
+            "Do not start focus mode",
+            "What is the focus of a lens?",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(bot.fallback_plan(text)["action"], "chat")
+
+    def test_offline_commands_still_work(self):
+        for text, action in [
+            ("Close this tab.", "close_tab"),
+            ("Please close the current tab", "close_tab"),
+            ("tab band karo", "close_tab"),
+            ("open my study folder", "open_folder"),
+            ("Focus on algebra for 15 minutes", "start_focus"),
+            ("Start a 5 min timer", "start_focus"),
+            ("Study physics for 20 minutes", "start_focus"),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bot.fallback_plan(text)["action"], action)
+        task = bot.fallback_plan("Focus on algebra for 15 minutes")
+        self.assertEqual((task["minutes"], task["task_name"]), (15, "algebra"))
+
+    async def test_misclassified_close_is_not_executed(self):
+        with (
+            patch.object(bot, "triage_text", return_value="UNKNOWN"),
+            patch.object(
+                bot, "ask_sarvam", return_value={"action": "close_tab", "reply": "Closing"}
+            ),
+        ):
+            for text in ["Do not close this tab", "Describe a table", "Leave the tab open"]:
+                self.assertEqual((await bot.plan_for_text(text))["action"], "chat")
+            self.assertEqual((await bot.plan_for_text("Close this tab"))["action"], "close_tab")
+
+    def test_invalid_model_fields(self):
+        for action in [None, [], {}, ["close_tab"], "execute_code"]:
+            with self.subTest(action=action):
+                self.assertEqual(bot.normalize_plan({"action": action})["action"], "chat")
+        for minutes, expected in [(-3, 1), (500, 180), (None, 25), (float("inf"), 25)]:
+            with self.subTest(minutes=minutes):
+                self.assertEqual(bot.normalize_plan({"minutes": minutes})["minutes"], expected)
+
+    def test_fallback_subjects_and_durations(self):
+        for command, subject, minutes in [
+            ("Study physics for 20 minutes", "physics", 20),
+            ("start a 10-minute timer for geometry", "geometry", 10),
+            ("Focus for 25 minutes on Telugu", "telugu", 25),
+            ("start a timer for 5 min", "study", 5),
+            ("Focus on Python for 999 minutes", "python", 180),
+            ("focus on calculus for 0 mins", "calculus", 1),
+        ]:
+            with self.subTest(command=command):
+                plan = bot.fallback_plan(command)
+                self.assertEqual((plan["task_name"], plan["minutes"]), (subject, minutes))
+
+    async def test_negated_model_session_is_not_started(self):
+        with (
+            patch.object(bot, "triage_text", return_value="UNKNOWN"),
+            patch.object(
+                bot, "ask_sarvam", return_value={"action": "start_focus", "reply": "Starting"}
+            ),
+        ):
+            plan = await bot.plan_for_text("I don’t want to start a timer")
+            self.assertEqual(plan["action"], "chat")

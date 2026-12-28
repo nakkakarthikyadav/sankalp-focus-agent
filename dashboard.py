@@ -154,9 +154,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"error": "Check your input and try again."}, status=400)
 
 
+class DashboardServer(ThreadingHTTPServer):
+    # Multiple dashboard tabs can post at once while the browser refreshes state.
+    request_queue_size = 32
+
+
 def serve(uid, demo=False):
     db.init_db()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = DashboardServer(("127.0.0.1", 0), Handler)
     server.host = f"127.0.0.1:{server.server_port}"
     server.prefix = "/" + secrets.token_urlsafe(24) + "/"
     server.url = "http://" + server.host + server.prefix

@@ -65,7 +65,7 @@ Why do passengers lean forward when a moving bus stops suddenly?
 | Review a session | `/stats`, `/stop` |
 | Use the other tools | `/call`, `/endcall`, `/translate`, `/autotranslate`, `/dictate`, `/podcast`, `/help` |
 
-The dashboard shows worksheet sprints. A general sprint uses Telegram. Starting another sprint replaces the previous one. Confirmed answers and the coach setting survive restarts. Unconfirmed drafts and timers are in memory. On startup the bot discards queued Telegram updates to avoid running old laptop commands. The 8 AM local briefing includes the next open question on the selected sheet.
+The dashboard shows worksheet sprints. A general sprint uses Telegram. Starting another sprint replaces the previous one. Tapping the same worksheet duration twice keeps the original timer. During an answer, `/resume` keeps your draft open and `/cancel` discards it. Confirmed answers and the coach setting survive restarts. Unconfirmed drafts and timers are in memory. On startup the bot discards queued Telegram updates to avoid running old laptop commands. The 8 AM local briefing includes the next open question on the selected sheet.
 
 ## What the agent measures
 
@@ -91,12 +91,12 @@ During answer capture, voice and text bypass the laptop command router. A versio
 - Only the configured user in a private chat can operate the bot. Telegram processes chat content. Live Sarvam features send the corresponding audio, documents, prompts or text to Sarvam. Use non-sensitive samples for demos.
 - The dashboard listens only on 127.0.0.1 at a random private path. Keep the terminal URL out of screenshots and never publish the live dashboard. Set `OPEN_DASHBOARD=0` to prevent automatic browser opening.
 - The watcher keeps window titles in memory and stores only the site name, time and session counters. It never captures screenshots. `NUDGE_AFTER_SECONDS` defaults to 30, with a minimum of 5.
-- Windows focus mode can pause media, minimize windows and open a matching PDF or Word file, a new scratchpad or VS Code. Forced closing of Discord and Steam requires `ALLOW_FORCE_CLOSE=1`. Sending Ctrl+W requires `ALLOW_CLOSE_TAB=1`. Leave both off to protect unsaved work.
+- Windows focus mode can pause media, minimize windows and open a matching PDF or Word file, a new scratchpad or VS Code. Forced closing of Discord and Steam requires `ALLOW_FORCE_CLOSE=1`. Sending Ctrl+W requires `ALLOW_CLOSE_TAB=1`. Leave both off to protect unsaved work. Even with tab closing enabled, the bot requires an explicit command such as “Close this tab”.
 - Telegram input downloads are temporary. The local database `sankalp.db` contains worksheets, answers, deadlines and session data in plaintext. The Python demo uses `sample.db`. Notes and generated audio may remain in `Documents\SankalpNotes`. Keep personal files, tokens and databases out of Git.
 
 ## Development and checks
 
-Run `python -m unittest discover -s tests -v` after installing dependencies. GitHub Actions runs this suite on Windows. The optional browser check uses a synthetic microphone. Install Playwright and Chromium with `python -m pip install playwright` and `python -m playwright install chromium`, then run `python checks/browser_voice.py`. The suite uses temporary databases, local HTTP requests and simulated external services. Run `python build_demo.py` after editing the dashboard to rebuild the offline HTML.
+Run `python -m unittest discover -s tests -v` after installing dependencies. GitHub Actions runs this suite and a synthetic microphone check on Windows. No live keys are needed for CI. Install Playwright and Chromium with `python -m pip install playwright` and `python -m playwright install chromium`, then run `python checks/browser_voice.py`. The suite uses temporary databases, local HTTP requests and simulated external services. Run `python build_demo.py` after editing the dashboard to rebuild the offline HTML.
 
 The bot and timers live in `bot.py`. Telegram worksheet controls live in `tutor.py`. The shared study logic is in `study.py` and `db.py`. The local dashboard uses `dashboard.py` and `web/`. Sarvam and Windows adapters live in `sarvam_suite.py` and `actions.py`.
 
