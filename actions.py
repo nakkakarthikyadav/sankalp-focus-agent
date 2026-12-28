@@ -23,23 +23,87 @@ CODING_WORDS = re.compile(
 
 DOCUMENT_EXTENSIONS = (".pdf", ".docx")
 
-# Words that do not help a folder search.
+# Words that do not help a folder search. Common study words are here, so a
+# generic task like "chapter 5" does not open an unrelated file.
 STOP_WORDS = {
     "the",
     "for",
     "and",
     "with",
+    "from",
+    "about",
+    "this",
+    "that",
     "study",
     "session",
     "revision",
+    "revise",
     "notes",
+    "note",
     "task",
     "focus",
     "today",
     "tomorrow",
     "exam",
+    "exams",
+    "test",
+    "quiz",
     "chapter",
+    "chapters",
+    "unit",
+    "units",
+    "part",
+    "parts",
+    "section",
+    "sections",
+    "topic",
+    "topics",
     "assignment",
+    "assignments",
+    "question",
+    "questions",
+    "answer",
+    "answers",
+    "important",
+    "material",
+    "content",
+    "subject",
+    "book",
+    "books",
+    "textbook",
+    "page",
+    "pages",
+    "problem",
+    "problems",
+    "solve",
+    "practice",
+    "class",
+    "college",
+    "sem",
+    "semester",
+    "mid",
+    "internal",
+    "external",
+    "module",
+    "model",
+    "paper",
+    "papers",
+    "record",
+    "lab",
+    "work",
+    "learn",
+    "read",
+    "prepare",
+    "preparation",
+    "complete",
+    "finish",
+    "review",
+    "pdf",
+    "docx",
+    "doc",
+    "file",
+    "files",
+    "document",
 }
 
 # Windows media helper. It pauses the media sessions directly and reports
@@ -228,13 +292,30 @@ def _coding_folder() -> str:
 
 
 def _task_keywords(task_name: str) -> list:
-    """Return the useful words of a task name, for a file search."""
+    """Return the subject words of a task, for a file search.
+
+    A task with only generic words gives an empty list, so no file is opened.
+    """
     words = re.findall(r"[a-z0-9+#]{3,}", (task_name or "").lower())
     found = []
     for word in words:
-        if word not in STOP_WORDS and word not in found:
-            found.append(word)
+        if not re.search(r"[a-z]", word):
+            continue  # a bare number like "5" is not a subject
+        if word in STOP_WORDS or word in found:
+            continue
+        found.append(word)
     return found[:5]
+
+
+def _name_words(file_name: str) -> list:
+    """Split a file name into lower-case words."""
+    return [part for part in re.split(r"[^a-z0-9]+", file_name.lower()) if part]
+
+
+def _name_has_word(name_parts: list, keyword: str) -> bool:
+    """True when a whole file-name word is the keyword, or its plural."""
+    forms = {keyword, keyword + "s", keyword + "es"}
+    return any(part in forms for part in name_parts)
 
 
 def _search_roots() -> list:
@@ -267,7 +348,8 @@ def find_study_file(task_name: str) -> str:
                 lower = name.lower()
                 if not lower.endswith(DOCUMENT_EXTENSIONS):
                     continue
-                if not any(word in lower for word in keywords):
+                parts = _name_words(name)
+                if not any(_name_has_word(parts, word) for word in keywords):
                     continue
                 path = os.path.join(folder, name)
                 try:
