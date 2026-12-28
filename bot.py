@@ -1256,22 +1256,8 @@ async def morning_briefing(context: ContextTypes.DEFAULT_TYPE) -> None:
         pass
 
 
-def main() -> None:
-    if (
-        not SARVAM_API_KEY
-        or not TELEGRAM_BOT_TOKEN
-        or ALLOWED_USER_ID <= 0
-        or SARVAM_API_KEY.startswith("your_")
-        or TELEGRAM_BOT_TOKEN.startswith("your_")
-    ):
-        raise SystemExit("Missing settings. Copy .env.example to .env and fill in the values.")
-
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-
-    app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+def configure(app):
+    """Register the same handlers and timers in production and integration tests."""
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("translate", translate_command))
@@ -1322,6 +1308,24 @@ def main() -> None:
         )
         logger.info("Daily briefing scheduled for %02d:00 local time", BRIEFING_HOUR)
 
+
+def main() -> None:
+    if (
+        not SARVAM_API_KEY
+        or not TELEGRAM_BOT_TOKEN
+        or ALLOWED_USER_ID <= 0
+        or SARVAM_API_KEY.startswith("your_")
+        or TELEGRAM_BOT_TOKEN.startswith("your_")
+    ):
+        raise SystemExit("Missing settings. Copy .env.example to .env and fill in the values.")
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+    app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+    configure(app)
     db.retire_timers()
     logging.getLogger("httpx").setLevel(logging.WARNING)
     server = dashboard.serve(ALLOWED_USER_ID)
