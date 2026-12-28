@@ -14,3 +14,7 @@ venv/
 
 # Local database
 *.db
+
+# Local helper, not for GitHub
+publish_posts.py
+checkpoint4_helper.py

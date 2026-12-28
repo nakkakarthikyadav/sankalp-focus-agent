@@ -367,6 +367,91 @@ async def send_coach_greeting(bot, chat_id: int) -> None:
     await send_voice_note(bot, chat_id, audio_path, "Focus coach")
 
 
+async def send_micro_starters(
+    context, chat_id: int, task: str, detail: str = ""
+) -> None:
+    """Send three 5-minute starter steps, then a Bulbul voice tip."""
+    try:
+        steps = await asyncio.to_thread(suite.micro_starters, task, detail)
+    except Exception:
+        logger.exception("Micro starter steps failed")
+        return
+
+    if not steps:
+        return
+
+    lines = [f"5-minute starters for \"{task}\":"]
+    lines += [f"{index}. {step}" for index, step in enumerate(steps, 1)]
+    try:
+        await context.bot.send_message(chat_id=chat_id, text="\n".join(lines))
+    except Exception:
+        logger.exception("Micro starter message failed")
+
+    spoken = suite.starter_tip_text(task, steps[0])
+    try:
+        audio_path = await asyncio.to_thread(
+            suite.speak_checkin_bulbul, spoken, CHECKIN_LANG
+        )
+        await send_voice_note(
+            context.bot, chat_id, audio_path, f"Starter tip: {task[:60]}"
+        )
+    except Exception:
+        # The written steps already went out.
+        pass
+
+
+async def send_proof_of_work(context, chat_id: int, task: str, minutes: int) -> None:
+    """Check the screen after a sprint and send a text and voice verdict."""
+    shot = None
+    verdict = None
+    try:
+        shot = await asyncio.to_thread(actions.capture_proof_screenshot)
+        verdict = await asyncio.to_thread(suite.verify_proof_of_work, shot)
+    except Exception:
+        logger.exception("Proof-of-work check failed")
+    finally:
+        if shot:
+            await asyncio.to_thread(actions.remove_temp_screenshot, shot)
+
+    if not verdict:
+        return
+
+    what = verdict["what"]
+    if verdict["study_visible"]:
+        text = (
+            f"Proof of work saved: {what} was on your screen.\n"
+            f"{minutes} minutes on \"{task}\" done. Keep the streak!"
+        )
+        spoken = (
+            f"Super! {minutes} minutes complete. Screen lo {what} kanipisthundi. "
+            f"Proof of work done. Nuvvu cheyagalavu!"
+        )
+        caption = "Proof of work: verified"
+    else:
+        text = (
+            f"Timer done, but the screen showed {what}.\n"
+            f"No problem. Open \"{task}\" and do one more 5-minute starter."
+        )
+        spoken = (
+            f"Timer aipoindi! Kani screen lo {what} kanipisthundi. "
+            f"Parledu, ippudu {task} open chesi 5 minutes start cheddam."
+        )
+        caption = "Sprint check-in"
+
+    try:
+        await context.bot.send_message(chat_id=chat_id, text=text)
+    except Exception:
+        logger.exception("Proof-of-work text failed")
+
+    try:
+        audio_path = await asyncio.to_thread(
+            suite.speak_checkin_bulbul, spoken, CHECKIN_LANG
+        )
+        await send_voice_note(context.bot, chat_id, audio_path, caption)
+    except Exception:
+        pass
+
+
 def stats_text(stats: dict) -> str:
     """One short text block for the stats command and the menu button."""
     return (
@@ -398,6 +483,9 @@ async def begin_focus(context, chat_id: int, task: str, minutes: int) -> dict:
 
     context.user_data["last_task"] = task
     context.user_data["last_minutes"] = minutes
+
+    # Give starter steps right away, so the user never faces a blank screen.
+    await send_micro_starters(context, chat_id, task)
 
     return {"result": result, "session_id": session_id, "timer_set": job is not None}
 
@@ -440,6 +528,8 @@ async def focus_timer_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     except Exception:
         # The text reminder already went out.
         pass
+
+    await send_proof_of_work(context, chat_id, task, minutes)
 
 
 async def run_focus(update: Update, context, task: str, minutes: int, plan_reply: str) -> None:
@@ -711,6 +801,10 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         context.user_data["pending_task"] = task
 
         await message.reply_text(summary[:3900])
+
+        # Three 5-minute starters from the deadline scan, with a voice tip.
+        await send_micro_starters(context, message.chat_id, task, summary[:1200])
+
         keyboard = InlineKeyboardMarkup(
             [
                 [

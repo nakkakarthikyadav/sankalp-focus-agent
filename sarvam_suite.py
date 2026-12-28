@@ -20,6 +20,7 @@ import base64
 import io
 import json
 import os
+import re
 import time
 import wave
 from datetime import datetime
@@ -620,7 +621,146 @@ def _save_deadlines(summary: str) -> list:
 
 
 # ---------------------------------------------------------------------------
-# 8. Transcription helper for the voice call mode
+# 8. Five-minute micro-starter steps
+# ---------------------------------------------------------------------------
+
+MICRO_STARTER_PROMPT = """You help a student start a task right now, not later.
+Give three 5-minute starter steps for the task.
+Rules:
+- Each step must take 5 minutes or less.
+- Write in simple Telugu-English code-mix, like a friend talking.
+- One short sentence per step, under 20 words.
+- Start with a real action, not "plan" or "think about it".
+Answer with a JSON list of three strings only. No other words.
+Example: ["VS Code open chesi project folder load chey.", "Problem statement file chusi 3 points note chey.", "Okka function ki test case ray."]
+"""
+
+# Used when the model call fails or returns too few steps.
+FALLBACK_STARTERS = (
+    "Pani ni chinna piece ga split chey, okka piece select chey.",
+    "Phone silent lo pettu, ee file or page matrame open chey.",
+    "5 minutes timer pettu, first line or first task start chey.",
+)
+
+
+def micro_starters(task: str, detail: str = "") -> list:
+    """Give three 5-minute starter steps for a task.
+
+    Uses Sarvam-105B for simple Telugu-English code-mix steps. When the model
+    fails or returns fewer than three steps, the local FALLBACK_STARTERS fill
+    the rest, so the user never stares at a blank screen.
+
+    Returns a list of three short strings.
+    """
+    name = (task or "").strip() or "study"
+    notes = (detail or "").strip()[:1500]
+    steps = []
+
+    try:
+        response = get_client().chat.completions(
+            model="sarvam-105b",
+            messages=[
+                {"role": "system", "content": MICRO_STARTER_PROMPT},
+                {"role": "user", "content": f"Task: {name}\nNotes: {notes}"},
+            ],
+            temperature=0.5,
+        )
+        content = (response.choices[0].message.content or "").strip()
+    except Exception:
+        content = ""
+
+    data = _parse_json(content)
+    if isinstance(data, list):
+        for item in data:
+            step = str(item).strip()
+            if step:
+                steps.append(step[:160])
+
+    steps = steps[:3]
+    for line in FALLBACK_STARTERS:
+        if len(steps) >= 3:
+            break
+        steps.append(line)
+    return steps
+
+
+def starter_tip_text(task: str, step: str) -> str:
+    """One short spoken tip that points at the first starter step."""
+    name = (task or "").strip() or "study"
+    first = (step or "").strip()
+    return f"Blank screen chudaku! {name} ki first step: {first} Ippude start chey, nenu wait chestanu."
+
+
+# ---------------------------------------------------------------------------
+# 9. Proof-of-work check for a finished focus sprint
+# ---------------------------------------------------------------------------
+
+PROOF_PROMPT = """You check one screenshot from a student's laptop.
+Decide if the screen shows real study or coding work: VS Code, another code
+editor, a document, notes, a PDF, or a study website.
+Games, video, social media, and an empty desktop are not study work.
+Answer with one JSON object only, no other words:
+{"study_visible": true or false, "what": "3 to 6 words about the screen"}
+"""
+
+STUDY_WORDS = re.compile(
+    r"visual studio code|vscode|monaco|pycharm|intellij|jupyter|notebook|"
+    r"\.py\b|\.js\b|\.ts\b|\.ipynb\b|assignment|lecture|chapter|syllabus|"
+    r"notes|pdf|document|python|code|terminal",
+    re.IGNORECASE,
+)
+
+
+def verify_proof_of_work(image_path: str) -> dict:
+    """Check a screenshot for VS Code or study work.
+
+    Sarvam Vision (Document Intelligence) reads the screen text first. Then
+    Sarvam-105B decides if the screen shows study or coding work. When the
+    chat call fails, a local keyword check decides instead.
+
+    Returns {"study_visible": bool, "what": short text}.
+    """
+    if not image_path or not os.path.exists(image_path):
+        raise SarvamSuiteError(f"File not found: {image_path}")
+
+    try:
+        on_screen = _parse_document_text(image_path)
+    except Exception as exc:
+        raise SarvamSuiteError(f"Screenshot check failed: {exc}") from exc
+
+    text = (on_screen or "").strip()
+    if not text:
+        return {"study_visible": False, "what": "nothing readable on the screen"}
+
+    try:
+        response = get_client().chat.completions(
+            model="sarvam-105b",
+            messages=[
+                {"role": "system", "content": PROOF_PROMPT},
+                {"role": "user", "content": text[:4000]},
+            ],
+            temperature=0.0,
+        )
+        decision = _parse_json((response.choices[0].message.content or "").strip())
+    except Exception:
+        decision = None
+
+    if isinstance(decision, dict) and "study_visible" in decision:
+        what = str(decision.get("what") or "").strip()[:120]
+        return {
+            "study_visible": bool(decision.get("study_visible")),
+            "what": what or "a screen with text on it",
+        }
+
+    visible = bool(STUDY_WORDS.search(text))
+    return {
+        "study_visible": visible,
+        "what": "study or code windows" if visible else "no study window",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 10. Transcription helper for the voice call mode
 # ---------------------------------------------------------------------------
 
 
@@ -643,7 +783,7 @@ def transcribe_audio(audio_path: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 9. Voice focus coach for the call mode
+# 11. Voice focus coach for the call mode
 # ---------------------------------------------------------------------------
 
 CALL_COACH_PROMPT = """You are a friendly focus coach on a voice call with a student.
