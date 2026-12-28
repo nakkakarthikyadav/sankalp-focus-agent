@@ -117,6 +117,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/dictate - toggle dictate mode: voice notes become Markdown notes\n"
         "/podcast <topic> - get a short audio study briefing\n"
         "/stats - today's focus minutes, completed sessions, and deadlines\n"
+        "/stop - end the running session and get its report\n"
         "/call - start a voice call with the focus coach\n"
         "/endcall - stop the voice call\n"
         "Send a PDF or photo of an assignment - I read it, save the deadlines, "
@@ -137,6 +138,7 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("📊 Today's Stats", callback_data="menu:stats"),
             ],
             [InlineKeyboardButton("🎙️ Dictate Note", callback_data="menu:dictate")],
+            [InlineKeyboardButton("⏹ Stop Session", callback_data="menu:stop")],
         ]
     )
 
@@ -146,7 +148,8 @@ MENU_TEXT = (
     "🚀 25m Focus Sprint - pause media, clear the desktop, open VS Code\n"
     "📞 Voice Call - talk to the focus coach\n"
     "📊 Today's Stats - focus minutes and saved deadlines\n"
-    "🎙️ Dictate Note - turn your next voice note into a note"
+    "🎙️ Dictate Note - turn your next voice note into a note\n"
+    "⏹ Stop Session - end the session and see the report"
 )
 
 
@@ -425,60 +428,55 @@ async def send_micro_starters(
         pass
 
 
-async def send_proof_of_work(
-    context, chat_id: int, task: str, minutes: int, workspace_type: str = "auto"
-) -> None:
-    """Check the screen after a sprint and send a text and voice verdict."""
-    shot = None
-    verdict = None
-    try:
-        shot = await asyncio.to_thread(actions.capture_proof_screenshot)
-        verdict = await asyncio.to_thread(
-            suite.verify_proof_of_work, shot, task, workspace_type
-        )
-    except Exception:
-        logger.exception("Proof-of-work check failed")
-    finally:
-        if shot:
-            await asyncio.to_thread(actions.remove_temp_screenshot, shot)
+def report_text(report: dict) -> str:
+    """Short session report: planned minutes, distracted minutes, nudges."""
+    planned = report["planned_minutes"]
+    distracted = report["distracted_seconds"] / 60
+    return (
+        f"Session report: \"{report['task_name']}\"\n"
+        f"- Planned: {planned} minutes\n"
+        f"- Distracted: {distracted:.1f} minutes\n"
+        f"- Nudges: {report['nudges']}"
+    )
 
-    if not verdict:
-        return
 
-    what = verdict["what"]
-    if verdict["study_visible"]:
-        text = (
-            f"Proof of work saved: {what} was on your screen.\n"
-            f"{minutes} minutes on \"{task}\" done. Keep the streak!"
-        )
-        spoken = (
-            f"Super! {minutes} minutes complete. Screen lo {what} kanipisthundi. "
-            f"Proof of work done. Nuvvu cheyagalavu!"
-        )
-        caption = "Proof of work: verified"
-    else:
-        text = (
-            f"Timer done, but the screen showed {what}.\n"
-            f"No problem. Open \"{task}\" and do one more 5-minute starter."
-        )
-        spoken = (
-            f"Timer aipoindi! Kani screen lo {what} kanipisthundi. "
-            f"Parledu, ippudu {task} open chesi 5 minutes start cheddam."
-        )
-        caption = "Sprint check-in"
+def report_spoken(report: dict) -> str:
+    """Telugu-English voice line for the session report."""
+    planned = report["planned_minutes"]
+    distracted = report["distracted_seconds"] / 60
+    return (
+        f"Session aipoindi! Planned {planned} minutes. "
+        f"Distracted {distracted:.1f} minutes. {report['nudges']} nudges vachayi. "
+        f"Nuvvu cheyagalavu!"
+    )
+
+
+async def end_session(context, chat_id: int, session_id: int, opening: str) -> dict:
+    """Stop the watcher and the timer, mark the session done, send the report."""
+    cancel_watcher(session_id)
+    if context.job_queue is not None:
+        for job in context.job_queue.get_jobs_by_name(f"focus-{session_id}"):
+            job.schedule_removal()
+    await asyncio.to_thread(db.complete_session, session_id)
+    report = await asyncio.to_thread(db.get_session_report, session_id)
 
     try:
-        await context.bot.send_message(chat_id=chat_id, text=text)
+        await context.bot.send_message(
+            chat_id=chat_id, text=f"{opening}\n\n{report_text(report)}"
+        )
     except Exception:
-        logger.exception("Proof-of-work text failed")
+        logger.exception("Session report text failed")
 
     try:
         audio_path = await asyncio.to_thread(
-            suite.speak_checkin_bulbul, spoken, CHECKIN_LANG
+            suite.speak_checkin_bulbul, report_spoken(report), CHECKIN_LANG
         )
-        await send_voice_note(context.bot, chat_id, audio_path, caption)
+        await send_voice_note(context.bot, chat_id, audio_path, "Session report")
     except Exception:
+        # The written report already went out.
         pass
+
+    return report
 
 
 def distraction_site(window_title: str) -> str:
@@ -675,11 +673,14 @@ async def focus_timer_job(context: ContextTypes.DEFAULT_TYPE) -> None:
             ]
         ]
     )
+    report = await asyncio.to_thread(db.get_session_report, data.get("session_id"))
+    report_line = report_text(report) if report["planned_minutes"] else ""
     text = (
         f"Time up! {minutes} minutes on \"{task}\" are done.\n\n"
-        f"Did you finish it? Nuvvu task finish chesava?\n"
+        f"{report_line}\n\n"
+        "Did you finish it? Nuvvu task finish chesava?\n"
         "Press Done when it is finished."
-    )
+    ).strip()
     try:
         await context.bot.send_message(chat_id=chat_id, text=text, reply_markup=keyboard)
     except Exception:
@@ -697,8 +698,6 @@ async def focus_timer_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     except Exception:
         # The text reminder already went out.
         pass
-
-    await send_proof_of_work(context, chat_id, task, minutes, workspace_type)
 
 
 async def run_focus(
@@ -1008,11 +1007,33 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             os.remove(tmp_path)
 
 
+SUMMARY_LABELS = (
+    "deadlines",
+    "syllabus topics",
+    "topics",
+    "action items",
+    "tasks",
+    "assignments",
+)
+
+
 def _task_from_summary(summary: str) -> str:
-    """Pick a short task name from the first useful line of the summary."""
+    """Pick a short task name from the first useful line of the summary.
+
+    Headings like "Deadlines:" and lines that say "None" are not a task.
+    """
     for line in summary.splitlines():
-        clean = line.strip(" #*-0123456789.").strip()
-        if len(clean) >= 3:
+        clean = line.strip().lstrip("#*-0123456789.) ").strip()
+        clean = clean.replace("**", "").replace("__", "").strip()
+        if not clean:
+            continue
+        lower = clean.lower().rstrip(":").strip()
+        if any(lower == label or lower.startswith(label + ":") for label in SUMMARY_LABELS):
+            continue
+        if lower.startswith("none"):
+            continue
+        words = [word for word in clean.split() if any(c.isalpha() for c in word)]
+        if len(words) >= 2:
             return clean[:60]
     return "assignment"
 
@@ -1071,6 +1092,7 @@ async def timer_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     data = query.data or ""
 
     if data == "timer:done":
+        context.user_data.pop("last_session_id", None)
         done = await asyncio.to_thread(db.complete_latest_session)
         if done:
             await query.edit_message_text("Session marked done. Great work!")
@@ -1086,6 +1108,25 @@ async def timer_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     )
     await send_micro_starters(
         context, query.message.chat_id, task, steps=info["steps"]
+    )
+
+
+async def stop_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """End the running session, stop its timer and watcher, and send the report."""
+    if not is_allowed(update):
+        return
+
+    session_id = context.user_data.get("last_session_id")
+    if not session_id:
+        await update.message.reply_text(
+            "No focus session is running. Send a command like "
+            "\"focus on physics for 25 minutes\"."
+        )
+        return
+
+    context.user_data.pop("last_session_id", None)
+    await end_session(
+        context, update.message.chat_id, session_id, "Session stopped."
     )
 
 
@@ -1138,6 +1179,16 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if data == "menu:stats":
         stats = await asyncio.to_thread(db.get_today_stats)
         await query.edit_message_text(stats_text(stats))
+        return
+
+    if data == "menu:stop":
+        session_id = context.user_data.get("last_session_id")
+        if not session_id:
+            await query.edit_message_text("No focus session is running.")
+            return
+        context.user_data.pop("last_session_id", None)
+        await query.edit_message_text("Session stopped.")
+        await end_session(context, chat_id, session_id, "Session stopped.")
         return
 
     if data == "menu:dictate":
@@ -1309,6 +1360,7 @@ def main() -> None:
     app.add_handler(CommandHandler("dictate", dictate_command))
     app.add_handler(CommandHandler("podcast", podcast_command))
     app.add_handler(CommandHandler("stats", stats_command))
+    app.add_handler(CommandHandler("stop", stop_command))
     app.add_handler(CommandHandler("call", call_command))
     app.add_handler(CommandHandler("endcall", endcall_command))
     app.add_handler(CallbackQueryHandler(focus_callback, pattern=r"^focus:"))

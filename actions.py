@@ -497,36 +497,16 @@ def start_focus_mode(
     else:
         media_status = "Paused background media & minimized distractions"
 
+    if not workspace_status.endswith((".", "!")):
+        workspace_status = workspace_status + "."
+
     return (
         f"Focus mode on '{task_name}' for {minutes} min. "
         f"{media_status}. {workspace_status} {close_status}."
     )
 
 
-def capture_proof_screenshot() -> str:
-    """Take one screenshot of the screen and return the temp file path.
 
-    The file goes to the system temp folder. Delete it with
-    remove_temp_screenshot() when the check is done.
-    """
-    path = os.path.join(
-        tempfile.gettempdir(), f"sankalp_proof_{int(time.time())}.png"
-    )
-    try:
-        image = pyautogui.screenshot()
-        image.save(path)
-    except Exception as exc:
-        raise RuntimeError(f"Screenshot failed: {exc}") from exc
-    return path
-
-
-def remove_temp_screenshot(path: str) -> None:
-    """Delete a temp screenshot. This never raises."""
-    try:
-        if path and os.path.exists(path):
-            os.remove(path)
-    except OSError:
-        pass
 
 
 def active_window_title() -> str:

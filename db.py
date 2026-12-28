@@ -128,6 +128,16 @@ def complete_latest_session() -> bool:
         return True
 
 
+def complete_session(session_id: int) -> bool:
+    """Mark one session as completed. Return True if a row changed."""
+    with _db() as conn:
+        cursor = conn.execute(
+            "UPDATE focus_sessions SET status = 'completed' WHERE id = ?",
+            (int(session_id),),
+        )
+        return cursor.rowcount > 0
+
+
 def save_deadline(title: str, due_info: str = "") -> int:
     """Save a deadline and return its id."""
     clean_title = (title or "").strip()
