@@ -17,6 +17,7 @@ from telegram.ext import (
     CommandHandler,
     ContextTypes,
     MessageHandler,
+    TypeHandler,
     filters,
 )
 
@@ -1341,6 +1342,18 @@ async def morning_briefing(context: ContextTypes.DEFAULT_TYPE) -> None:
         pass
 
 
+async def log_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Log one incoming update, so a live test can be checked in the log."""
+    user = update.effective_user
+    if update.callback_query is not None:
+        detail = f"button {update.callback_query.data}"
+    elif update.effective_message is not None:
+        detail = (update.effective_message.text or "<no text>")[:60]
+    else:
+        detail = "other"
+    logger.info("Update from %s: %s", getattr(user, "id", None), detail)
+
+
 def main() -> None:
     if not SARVAM_API_KEY or not TELEGRAM_BOT_TOKEN or not ALLOWED_USER_ID:
         raise SystemExit(
@@ -1353,6 +1366,7 @@ def main() -> None:
     )
 
     app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+    app.add_handler(TypeHandler(Update, log_update), group=-1)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("translate", translate_command))
