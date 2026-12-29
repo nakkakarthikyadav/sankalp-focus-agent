@@ -13,12 +13,19 @@ Track: **Resolution 05 - Stop Procrastinating**.
 
 ---
 
-## The problem
+## Problem and solution
+
+### The problem
 
 You sit down to study. Then Discord opens. Then a browser tab opens.
 Thirty minutes are gone. The friction is small, but it is enough.
+A planner app does not help here. The student needs the work to start, and the
+distractions to stop, in the same minute.
 
-SankalpFocus removes the friction. One message starts the work and stops the
+### The solution
+
+SankalpFocus is a Telegram-to-laptop agent. You talk to it in Telugu or English.
+One message starts the work and stops the
 distraction. It also shuts the door on the next distraction with a voice nudge that
 is hard to ignore. At the end it shows the honest number of distracted minutes.
 It also reads your assignment PDFs, translates them, and makes short audio notes.
@@ -115,7 +122,31 @@ call. It does nothing on a computer without a screen.
 
 ---
 
-## How SankalpFocus uses Sarvam
+## Key features
+
+1. **Subject-aware workspace routing.** The bot reads the task name and picks the
+   workspace. A coding task opens VS Code in your coding folder. A STEM task
+   (physics, maths, chemistry) opens the matching study PDF or Word note, or a new
+   scratchpad. No PDF is opened if no file name matches the task words.
+2. **5-minute micro-starter problems.** Before the timer starts, Sarvam 105B writes
+   3 small first steps for the task. A Bulbul voice tip follows them. This beats
+   the "where do I start" pause.
+3. **`/call` live voice negotiation.** The bot speaks with you and answers in text
+   and voice. You can ask for a shorter session, or a different task, and the bot
+   adjusts the plan.
+4. **Assignment PDF deadline extraction.** Send a PDF or a photo. Document AI reads
+   it. The bot lists the task, the topics and the deadlines, and offers focus
+   buttons.
+5. **Distraction watcher and honest end report.** The bot sees when YouTube,
+   Instagram or Netflix stays in front, sends a voice nudge, and counts the
+   distracted minutes for the end report.
+
+The bot cannot check your screen content. There is no screenshot check and no
+streak score. The end report shows planned minutes, distracted minutes and nudges.
+
+## Sarvam AI products used
+
+These are the Sarvam calls in the code.
 
 | Sarvam product | Call in the code | Where it is used |
 | --- | --- | --- |
@@ -125,6 +156,17 @@ call. It does nothing on a computer without a screen.
 | Bulbul v4 Flash | `text_to_speech.convert` | Speaks the check-in, the distraction nudge, the end report, the morning briefing and the podcast |
 | Document AI | `doc_ai.parse` | Reads an assignment PDF or photo, so the bot can list deadlines and topics |
 | Mayura Translate | `text.translate` | Translates task text and replies into Telugu |
+
+Features built on these models:
+
+| Feature | Models it uses |
+| --- | --- |
+| `/dictate` study notes | Saaras v4 transcribes, then the bot writes a Markdown note |
+| `/call` voice coach | Saaras v4, Sarvam 105B and Bulbul v4 Flash in one loop |
+| `/podcast` audio briefing | Sarvam 105B writes a two-speaker script, Bulbul v4 Flash speaks it |
+| Morning briefing | Sarvam 105B picks the plan, Bulbul v4 Flash speaks it |
+
+These features use the same six calls above. They are not separate services.
 
 Notes on the calls:
 
@@ -185,6 +227,13 @@ Only this user gets a reply.
 python bot.py
 ```
 
+Keep this window open. The bot stops when the process stops. Press `Ctrl+C` to
+stop it. Run one copy only: two copies with the same token give
+`Conflict: terminated by other getUpdates request`.
+
+Each incoming message adds one log line, `Update from <id>: <text>`. Use this line
+to check that a message reached the bot.
+
 Open your bot in Telegram, press **Start**, then send a text message or a voice note.
 Start with a short session: `focus on physics chapter 5 for 5 minutes`.
 
@@ -221,6 +270,8 @@ Start with a short session: `focus on physics chapter 5 for 5 minutes`.
 ├── requirements.txt    # Python packages
 ├── .env.example        # Required settings, as placeholders
 ├── .gitignore          # Keeps secrets, audio and the database out of git
+├── sankalp_focus_demo_20s.mp4   # Short demo video
+├── sankalp_focus_demo_30s.mp4   # Short demo video
 └── README.md
 ```
 
