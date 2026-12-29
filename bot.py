@@ -17,6 +17,7 @@ from telegram.ext import (
     CommandHandler,
     ContextTypes,
     MessageHandler,
+    TypeHandler,
     filters,
 )
 
@@ -1286,8 +1287,27 @@ async def morning_briefing(context: ContextTypes.DEFAULT_TYPE) -> None:
         pass
 
 
+async def log_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Confirm delivery in the console without recording any student content."""
+    if not is_allowed(update):
+        return
+    message = update.effective_message
+    if update.callback_query:
+        kind = "button"
+    elif message and message.voice:
+        kind = "voice"
+    elif message and (message.document or message.photo):
+        kind = "attachment"
+    elif message and message.text:
+        kind = "command" if message.text.startswith("/") else "text"
+    else:
+        kind = "other"
+    logger.info("Private Telegram update received (%s)", kind)
+
+
 def configure(app):
     """Register the same handlers and timers in production and integration tests."""
+    app.add_handler(TypeHandler(Update, log_update), group=-1)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("translate", translate_command))
@@ -1317,7 +1337,7 @@ def configure(app):
         )
     )
     app.add_handler(
-        CallbackQueryHandler(worksheet_controls, pattern=r"^work:[a-z0-9]+:[a-zA-Z0-9.]*$")
+        CallbackQueryHandler(worksheet_controls, pattern=r"^work:(?:remember-)?[a-z0-9]+:[a-zA-Z0-9.]*$")
     )
     app.add_handler(
         CallbackQueryHandler(respond_check, pattern=r"^check:\d+:\d+:(?:study|ignore|return)$")

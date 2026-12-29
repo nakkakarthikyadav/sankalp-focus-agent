@@ -23,3 +23,16 @@ post_day4_x.py
 .ruff_cache/
 .pytest_cache/
 SankalpFocus-check.txt
+post_day4_linkedin.py
+
+# Temporary audio, video and screenshots
+*.mp3
+*.m4a
+*.mp4.tmp
+*.png
+*.jpg
+*.jpeg
+
+# Logs
+*.log
+capture/

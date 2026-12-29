@@ -237,6 +237,34 @@ class Journey(unittest.IsolatedAsyncioTestCase):
         if self.services.errors:
             raise self.services.errors[0]
 
+    async def test_telegram_remember_and_forget_reach_the_dashboard(self):
+        await self.feed("/sample")
+        await self.feed("/stuck")
+        await self.feed(button=self.services.keyboard("work:challenge:"))
+        remember = self.services.keyboard("work:remember-challenge:")
+        self.assertFalse(study.current(71)["preferred"])
+        await self.feed(button=remember)
+        self.assertEqual((await self.http.get("state")).json()["sheet"]["preferred"], "challenge")
+        await self.feed("/stuck")
+        await self.feed(button=self.services.keyboard("work:forget:"))
+        self.assertFalse(study.current(71)["preferred"])
+        data = study.current(71)
+        study.change(71, data["key"], "First answer")
+        await self.feed(button=remember)
+        self.assertFalse(study.current(71)["preferred"])
+
+    async def test_delivery_log_omits_student_content_and_ids(self):
+        with self.assertLogs(bot.logger, level="INFO") as capture:
+            await self.feed("/sample")
+            await self.feed(button=self.services.keyboard("work:answer:"))
+            await self.feed("PRIVATE-ANSWER-XYZ")
+        log = "\n".join(capture.output)
+        self.assertIn("received (button)", log)
+        self.assertIn("received (text)", log)
+        self.assertNotIn("PRIVATE-ANSWER-XYZ", log)
+        self.assertNotIn("work:answer", log)
+        self.assertNotIn("71", log)
+
     async def test_double_sprint_tap_does_not_reset_timer(self):
         await self.feed("/sample")
         start = self.services.keyboard("work:25:")
