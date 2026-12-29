@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import logging
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import sys
@@ -14,13 +15,51 @@ from dotenv import load_dotenv
 from telegram import Bot
 
 ROOT = Path(__file__).resolve().parent
+REPORT = ROOT / "SankalpFocus-check.txt"
+RESULTS = []
 
 
 def report(name, ok, help_text=""):
-    print(f"[{'PASS' if ok else 'CHECK'}] {name}", flush=True)
+    # Save only fixed check names and outcomes, never console output or exception text.
+    line = f"[{'PASS' if ok else 'CHECK'}] {name}"
+    RESULTS.append(line)
+    print(line, flush=True)
     if not ok and help_text:
         print("        " + help_text)
     return ok
+
+
+def save_report(live):
+    lines = [
+        "SankalpFocus verification",
+        datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "System: " + sys.platform + " / Python " + ".".join(map(str, sys.version_info[:3])),
+        *RESULTS,
+    ]
+    if not live:
+        lines.append("[NOT RUN] Telegram and Sarvam live services")
+    lines.append("[MANUAL] Physical microphone, Telegram message delivery and app switching")
+    REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("Report saved next to the launcher in " + REPORT.name)
+
+
+def windows_checks():
+    """Check capabilities without recording audio or operating applications."""
+    import ctypes
+    import actions
+
+    has_input = ctypes.windll.winmm.waveInGetNumDevs() > 0
+    microphone = report(
+        "Windows lists an audio input device",
+        has_input,
+        "Connect a microphone and check Windows sound settings.",
+    )
+    foreground = report(
+        "Windows can read the active window",
+        bool(actions.active_window_title()),
+        "Focus a window with a title and run the check again.",
+    )
+    return microphone and foreground
 
 
 async def telegram_check(token, user):
@@ -145,13 +184,21 @@ def main():
         env=env,
         check=False,
     )
-    if result.returncode:
-        return 1
-    if not args.live:
-        print("Offline suite complete. Live connections were not tested.")
-        return 0
-    load_dotenv(ROOT / ".env")
-    return 0 if live_checks() else 1
+    RESULTS.clear()
+    passed = report("Offline bot and dashboard suite", result.returncode == 0)
+    run_live = args.live and passed
+    if run_live:
+        load_dotenv(ROOT / ".env")
+        if os.name == "nt":
+            try:
+                passed = windows_checks()
+            except Exception:
+                passed = report("Windows device checks", False, "Check your desktop session.")
+        passed = live_checks() and passed
+    else:
+        print("Live connections were not tested.")
+    save_report(run_live)
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

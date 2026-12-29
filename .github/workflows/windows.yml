@@ -19,10 +19,17 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -v
+      - name: Run the Windows launcher and verify the offline report
+        shell: cmd
+        run: |
+          call test-windows.cmd --offline
+          if errorlevel 1 exit /b 1
+          if exist .env exit /b 1
+          type SankalpFocus-check.txt
+          findstr /L /C:"[PASS] Offline bot and dashboard suite" SankalpFocus-check.txt || exit /b 1
+          findstr /L /C:"[NOT RUN] Telegram and Sarvam live services" SankalpFocus-check.txt || exit /b 1
       - name: Check dashboard voice capture using a synthetic microphone
         run: |
-          python -m pip install playwright==1.66.1
-          python -m playwright install chromium --only-shell
-          python checks/browser_voice.py
+          .\.venv\Scripts\python.exe -m pip install playwright==1.66.1
+          .\.venv\Scripts\python.exe -m playwright install chromium --only-shell
+          .\.venv\Scripts\python.exe checks/browser_voice.py

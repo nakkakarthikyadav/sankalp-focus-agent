@@ -22,3 +22,4 @@ post_day4_x.py
 *.db-*
 .ruff_cache/
 .pytest_cache/
+SankalpFocus-check.txt
