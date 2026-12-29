@@ -68,6 +68,7 @@ class Handler(BaseHTTPRequestHandler):
             "api.js": ("api.js", "text/javascript"),
             "app.js": ("app.js", "text/javascript"),
             "hill.svg": ("hill.svg", "image/svg+xml"),
+            "chevron.svg": ("chevron.svg", "image/svg+xml"),
         }
         if route in files:
             name, mime = files[route]

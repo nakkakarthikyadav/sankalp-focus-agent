@@ -44,6 +44,7 @@ def exercise(server):
         page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
         page.goto(server.url)
         page.fill("#answer", "My draft.")
         # Denial must leave the typed draft intact with no requests to Sarvam.

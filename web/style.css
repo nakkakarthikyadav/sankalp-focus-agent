@@ -532,7 +532,7 @@ footer {
 select {
   appearance: none;
   padding-right: 28px;
-  background: #fffaf3 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23163d38' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
+  background: #fffaf3 url("chevron.svg") no-repeat right 10px center;
 }
 @media(max-width: 520px) {
   #nudge { padding: 7px 9px; }

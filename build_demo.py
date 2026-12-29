@@ -3,6 +3,7 @@
 import base64
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 import study
 
@@ -18,6 +19,7 @@ def build():
     image = (
         "data:image/svg+xml;base64," + base64.b64encode((web / "hill.svg").read_bytes()).decode()
     )
+    chevron = "data:image/svg+xml," + quote(read("chevron.svg").strip(), safe=" /:='")
     js = read("app.js")
     data = dict(
         questions=study.SAMPLE, coaches=study.COACHES, tips=study.TIPS, telugu=study.TELUGU_SAMPLE
@@ -32,6 +34,7 @@ def build():
         '<link rel="stylesheet" href="style.css">', "<style>" + read("style.css") + "</style>"
     )
     html = html.replace('<script src="api.js" defer></script>', "")
+    html = html.replace("chevron.svg", chevron)
     html = html.replace("hill.svg", image).replace('<script src="app.js" defer></script>', "")
     html = html.replace("</body>", "<script>\n" + js + "\n</script>\n</body>")
     (root / "demo" / "SankalpFocus.html").write_text(html, encoding="utf-8")
