@@ -1,305 +1,125 @@
-# SankalpFocus - Voice-to-Action Laptop Focus Agent
+# SankalpFocus
 
-A Telegram bot that turns a voice note or a text message into real action on your
-Windows laptop. You say "Focus on physics for 30 minutes". The bot opens the right
-workspace, closes Discord and Steam, and starts a timer.
+**Turn one unfinished assignment into a study sheet, one spoken answer at a time.**
 
-During the session it watches the window in front. If YouTube, Instagram or Netflix
-stays open too long, it sends a short Telugu-English voice nudge. At the end you get
-a report: planned minutes, distracted minutes and the number of nudges.
+[Sarvam Year-End Hackathon](https://www.sarvam.ai/year-end-hackathon) · Resolution 05 · Stop Procrastinating
 
-Built for the **Sarvam Year-End Hackathon**.
-Track: **Resolution 05 - Stop Procrastinating**.
-
----
+[Try the interactive demo](https://sankalpfocus.plainsun10.chatgpt.site/) · [Watch the 64-second walkthrough](https://sankalpfocus.plainsun10.chatgpt.site/watch/) · [Download the interactive sample](demo/SankalpFocus.html) · [Run the Telegram bot](#run-the-telegram-bot)
 
 ## Problem and solution
 
-### The problem
+A student opens a physics assignment, finds a lecture on YouTube and drifts into cricket highlights. SankalpFocus offers to bring them back to the exact question. They explain inertia in Telugu and English, correct the transcript and save it. Their next session starts with question two.
 
-You sit down to study. Then Discord opens. Then a browser tab opens.
-Thirty minutes are gone. The friction is small, but it is enough.
-A planner app does not help here. The student needs the work to start, and the
-distractions to stop, in the same minute.
-
-### The solution
-
-SankalpFocus is a Telegram-to-laptop agent. You talk to it in Telugu or English.
-One message starts the work and stops the
-distraction. It also shuts the door on the next distraction with a voice nudge that
-is hard to ignore. At the end it shows the honest number of distracted minutes.
-It also reads your assignment PDFs, translates them, and makes short audio notes.
-
----
-
-## How a message is handled
-
-```
-Telegram message (text, voice, PDF or photo)
-        |
-        v
-User ID lock  ->  other users get no reply
-        |
-        v
-Sarvam Prism triage  (URGENT_TASK / DISTRACTION_EXCUSE / STUDY_QUERY)
-        |
-        v
-Saaras v4 speech-to-text  (voice notes only)
-        |
-        v
-Sarvam 105B action router  ->  strict JSON plan
-        |
-        v
-Allowlisted local action  ->  VS Code, study PDF/scratchpad, taskkill, Ctrl+W, Explorer
-        |
-        v
-Telegram reply  +  optional Bulbul voice check-in
-```
-
-The model never runs a command. It picks one action from a fixed list in `actions.py`,
-and the bot forces the answer back into that list.
-
----
-
-## Telegram commands
-
-| Command or input | What happens |
-| --- | --- |
-| `/start` | Welcome text and the button menu |
-| `/help` | The button menu |
-| Text: "Focus on maths for 30 minutes" | Triage, plan, study workspace, media pause, voice check-in |
-| Text: "Focus on Python for 30 minutes" | Same path, but VS Code opens in your coding folder |
-| Text: "Close this tab" | One Ctrl+W to the active window |
-| Text: "Open my study folder" | Documents opens in Explorer |
-| Voice note | Saaras v4 transcribes, then the same action path runs |
-| `/stop` | Ends the running session, stops its timer and watcher, sends the report |
-| `/translate <text>` | Mayura translates the text to Telugu |
-| `/autotranslate` | Turns automatic translation of your text on or off |
-| `/dictate` | Turns dictate mode on or off: each voice note becomes a Markdown note |
-| Voice note with caption `#dictate` | Saves that one voice note as a note |
-| `/podcast <topic>` | Makes a two-speaker audio briefing and sends the audio |
-| `/stats` | Today's focus minutes, completed sessions and saved deadlines |
-| `/call` | Starts the voice call mode with the focus coach |
-| `/endcall` | Stops the voice call mode |
-| PDF or photo upload | Document AI reads it, the bot lists deadlines and topics, buttons offer a focus session |
-
-The button menu has five buttons: 25m focus sprint, voice call, today's stats,
-dictate note, and stop session.
-
-### End report
-
-When the timer ends, or when you send `/stop`, the bot sends:
-
-```
-Session report: "Physics chapter 5"
-- Planned: 25 minutes
-- Distracted: 1.6 minutes
-- Nudges: 2
-```
-
-The same lines are spoken as a Bulbul voice note. "Distracted" minutes are the time
-when YouTube, Instagram or Netflix was the window in front.
-
----
-
-## The distraction watcher
-
-During a focus session the bot reads the title of the window in front every 5 seconds.
-
-- If the title contains YouTube, Instagram or Netflix for longer than
-  `NUDGE_AFTER_SECONDS` (default 30 seconds), it sends one short Telugu-English
-  text and a Bulbul voice nudge.
-- At most one nudge every 2 minutes.
-- If you leave the site, the timer for the nudge starts again.
-- The watcher stops when the session ends, when you send `/stop`, or when a new
-  session starts.
-
-Only the site name and the time go to the database, in the `distractions` table.
-The window title never leaves the laptop.
-
-The watcher needs a Windows desktop, because it uses the Windows `GetForegroundWindow`
-call. It does nothing on a computer without a screen.
-
----
+![The sample study room showing a five-question physics assignment and a Telugu coach](demo/study-room.png)
 
 ## Key features
 
-1. **Subject-aware workspace routing.** The bot reads the task name and picks the
-   workspace. A coding task opens VS Code in your coding folder. A STEM task
-   (physics, maths, chemistry) opens the matching study PDF or Word note, or a new
-   scratchpad. No PDF is opened if no file name matches the task words.
-2. **5-minute micro-starter problems.** Before the timer starts, Sarvam 105B writes
-   3 small first steps for the task. A Bulbul voice tip follows them. This beats
-   the "where do I start" pause.
-3. **`/call` live voice negotiation.** The bot speaks with you and answers in text
-   and voice. You can ask for a shorter session, or a different task, and the bot
-   adjusts the plan.
-4. **Assignment PDF deadline extraction.** Send a PDF or a photo. Document AI reads
-   it. The bot lists the task, the topics and the deadlines, and offers focus
-   buttons.
-5. **Distraction watcher and honest end report.** The bot sees when YouTube,
-   Instagram or Netflix stays in front, sends a voice nudge, and counts the
-   distracted minutes for the end report.
+- Speak or type a task in Telegram. Study sessions can open a matching PDF, a Word document or a scratchpad. Coding tasks can open VS Code.
+- Upload an assignment and check its extracted questions. Ask for three small steps, translate a question to Telugu or try a short draft. Tap **This helped** to bring a preferred strategy to the top next time. **Forget** clears it.
+- Try `/call` to discuss a shorter session with the coach. During a worksheet sprint, a nudge can bring the exact unfinished question back to the laptop.
+- Review every answer before it counts. See how many returns led to saved work and take the Markdown sheet with you.
 
-The bot cannot check your screen content. There is no screenshot check and no
-streak score. The end report shows planned minutes, distracted minutes and nudges.
+## Try it without accounts
+
+Open the [browser sample](https://sankalpfocus.plainsun10.chatgpt.site/). Choose **Try a nudge**, then **Take me back**. Use **Try sample transcript**, change a word and confirm it. The timer shows elapsed seconds from your return request to the save. Try **I'm stuck**, select **Explain in Telugu** and save the strategy if it helped. The sample uses prepared examples and never reads your tabs or microphone.
+
+The [narrated video](demo/walkthrough.mp4) shows the sample running on Windows. [English captions](demo/walkthrough.vtt) accompany its synthetic narration. The full Telegram bot below uses real APIs and requires your own credentials.
+
+
+Download [SankalpFocus.html](demo/SankalpFocus.html) and open it in a modern browser. On GitHub, select **Download raw file**. Choose **I'm stuck**, pick a small step and try **Calm**. Type an answer or try the prepared transcript, review it and confirm. Reload to resume, expand a saved answer, then download your Markdown sheet.
+
+The standalone sample uses browser storage when available. It makes no API calls. The sample transcript and hints are examples. To try the Python dashboard with a separate local sample database, run `python dashboard.py` from this folder. This also works without credentials or third-party packages.
+
+## Windows demo check
+
+1. Use Python 3.12 and run **test-windows.cmd** from the extracted folder. It uses the same local `.env` as the bot. On a new setup, enter your own settings when Notepad opens. Never paste keys into a chat or commit them.
+2. The launcher installs dependencies and runs the offline tests in a separate process. It then checks the Telegram bot identity, webhook and private chat without sending messages, and spends Sarvam credits on sample text, generated Telugu speech and [a physics worksheet](demo/Physics.pdf). On Windows it checks whether an audio input is listed and whether the active window has a readable title. It never opens your microphone or uploads personal files. A local **SankalpFocus-check.txt** report lists outcomes and remaining manual checks. It excludes window titles, chat IDs, credentials and service responses. Share just this file for troubleshooting. If the private chat check fails, press **Start** in the bot chat and check the numeric user ID.
+3. Start **run-windows.cmd** once. Send [Physics.pdf](demo/Physics.pdf) to the bot as a file. Check for three questions, tap **Focus 25 min** and try **Answer by voice** in Chrome. The browser asks for microphone permission. You can listen, cancel or send up to 30 seconds to Sarvam. The server wraps the recording in a WAV in memory. Check the transcript and save it.
+4. In Telegram, send `/resume`. The question should now be about the 5 kg bag. Tap **Answer**, send a voice note, correct it and save. Download via `/notes`. Test a relevant YouTube lesson and an unrelated tab, then choose **Take me back** and save the final answer. Send `/stop` and check the return-to-save time. Confirm all three answers in the export.
+
+For the same offline suite used by Windows CI, run `test-windows.cmd --offline`. This skips credential setup and live services. On other systems, run `python verify_laptop.py` after installing dependencies. To run the live checks separately use `python verify_laptop.py --live`. These checks cannot detect a second long-polling process, so close duplicate bot instances.
+
+## Run the Telegram bot
+
+Use Python 3.12 on Windows 10 or 11 for the full experience. On Snapdragon laptops use the ARM64 build of Python. On Linux or macOS the worksheet, dashboard and timer are available without Windows control. Use one running instance per bot token and a dedicated working folder per student.
+
+1. Download the repository and extract it. On Windows, **double-click run-windows.cmd**. It creates a local virtual environment, installs dependencies and opens settings on the first run. You can also use the commands below.
+2. In `.env`, set `SARVAM_API_KEY`, `TELEGRAM_BOT_TOKEN` from [BotFather](https://t.me/BotFather) and your own numeric `ALLOWED_USER_ID`. Keep the file private. Save and close Notepad.
+3. Open the bot in a private Telegram chat. Send `/start`, then `/sample`. Tap **Focus 25 min** to open the laptop dashboard. The terminal also shows its private address.
+4. Tap **Answer** or send `/answer`. Send a short voice note or type. Check the words and send a correction if needed. Only **Save** advances the question. Try `/notes` to download your answers, then `/stop` to end the sprint.
+
+Manual setup in Windows Command Prompt, on a fresh checkout with no existing settings file
+
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+if not exist .env copy .env.example .env
+notepad .env
+.venv\Scripts\python bot.py
+```
+
+Keep the terminal open. Each allowed Telegram update prints its type, such as `Private Telegram update received (voice)`. Student messages, button data and chat IDs are omitted from these delivery logs. Stop with Ctrl+C. If Telegram reports a conflicting getUpdates request, stop any other running instance using the same token.
+
+## Use your own assignment
+
+Upload a PDF, image, Word document or text file up to 15 MB. The bot checks proposed questions against the extracted text and includes page references when available. It considers the first 24,000 characters and keeps up to 20 prompts. OCR, topic labels and due dates can be wrong. Check the prompts and tap **Correct question** before answering. If the upload fails, paste one task per line in a single message.
+
+```text
+/new
+State Newton’s first law of motion in your own words.
+Why do passengers lean forward when a moving bus stops suddenly?
+```
+
+| Goal | Command or action |
+| --- | --- |
+| Resume or switch worksheets | `/resume`, `/library` |
+| Capture or cancel an answer | `/answer`, `/cancel` |
+| Get unstuck | `/stuck` for translation, three small steps, a short break, a two-minute start or a return to the current question |
+| Change coaching style | `/coach` for Anna, Strict or Calm |
+| View or export work | `/dashboard`, `/notes` |
+| Start a general sprint | Say “Focus on physics for 25 minutes” or “Focus on Python for 15 minutes” |
+| Review a session | `/stats`, `/stop` |
+| Use the other tools | `/call`, `/endcall`, `/translate`, `/autotranslate`, `/dictate`, `/podcast`, `/help` |
+
+The dashboard shows worksheet sprints. A general sprint uses Telegram. Starting another sprint replaces the previous one. Tapping the same worksheet duration twice keeps the original timer. During an answer, `/resume` keeps your draft open and `/cancel` discards it. Confirmed answers and the coach setting survive restarts. Unconfirmed drafts and timers are in memory. On startup the bot discards queued Telegram updates to avoid running old laptop commands. The 8 AM local briefing includes the next open question on the selected sheet.
+
+## What the agent measures
+
+- **Saved work** counts student-confirmed answers. The bot does not grade them. Time to first save is wall time from import and includes breaks.
+- **Distraction checks** run every five seconds on Windows. A local keyword match can pass a related YouTube lecture. Other YouTube, Instagram or Netflix titles can trigger a check after 30 seconds. Choose **Studying** to exempt that title for the session, **Ignore** to dismiss, or **Take me back**. There is a two-minute cooldown per title. Title matching is an estimate and can miss distractions or misidentify study material.
+- **Recovery** measures elapsed seconds from the latest return request to the next confirmed answer during the worksheet sprint. Repeated requests before one save count as one completed return. The report counts requests separately and includes only flagged intervals the student chose to leave. Planned minutes describe timer settings.
 
 ## Sarvam AI products used
 
-These are the Sarvam calls in the code.
-
-| Sarvam product | Call in the code | Where it is used |
-| --- | --- | --- |
-| Saaras v4 | `speech_to_text.transcribe` | Turns a voice note into text; also makes the dictation note |
-| Sarvam 105B | `chat.completions` | Reads your message and returns the JSON plan; writes the starter steps, the document summary, the podcast script and the deadline list; answers in the voice call mode |
-| Sarvam Prism | `decisions.create` | Fast 3-way triage before the plan: urgent task, excuse, or study query |
-| Bulbul v4 Flash | `text_to_speech.convert` | Speaks the check-in, the distraction nudge, the end report, the morning briefing and the podcast |
-| Document AI | `doc_ai.parse` | Reads an assignment PDF or photo, so the bot can list deadlines and topics |
-| Mayura Translate | `text.translate` | Translates task text and replies into Telugu |
-
-Features built on these models:
-
-| Feature | Models it uses |
+| Service | Role in the live bot |
 | --- | --- |
-| `/dictate` study notes | Saaras v4 transcribes, then the bot writes a Markdown note |
-| `/call` voice coach | Saaras v4, Sarvam 105B and Bulbul v4 Flash in one loop |
-| `/podcast` audio briefing | Sarvam 105B writes a two-speaker script, Bulbul v4 Flash speaks it |
-| Morning briefing | Sarvam 105B picks the plan, Bulbul v4 Flash speaks it |
+| Document AI | Reads assignment pages and blocks |
+| Sarvam 105B | Proposes questions and deadlines, suggests small steps and plans allowlisted actions |
+| Saaras v4 | Transcribes voice commands and student answers |
+| Bulbul v4 Flash | Speaks coaching prompts, check-ins and reports |
+| Mayura | Translates a difficult prompt to Telugu |
+| Prism | Classifies general messages before routing, with chat fallback when unavailable |
 
-These features use the same six calls above. They are not separate services.
+The six integrations also power the supporting features. `/dictate` saves a Saaras transcript as Markdown, `/call` combines Saaras, Sarvam 105B and Bulbul, and `/podcast` uses 105B and Bulbul to generate an audio briefing.
 
-Notes on the calls:
+During answer capture, voice and text bypass the laptop command router. A version check inside a SQLite transaction prevents a second Save from filling in the next question. If transcription fails, type the answer instead. If speech synthesis fails, coaching remains available as text.
 
-- Thinking is turned off (`reasoning_effort=None`) on every Sarvam 105B call. With
-  thinking on, the model spends its token budget on the hidden trace and returns
-  empty text.
-- Prism is a decision model, not a chat model. It returns a label. If your plan does
-  not include Prism, the code falls back to a Sarvam 105B chat call with the same
-  three labels.
-- Bulbul and the podcast produce `.wav`. Telegram voice notes prefer OGG/Opus, so the
-  bot tries `send_voice` first, then `send_audio`, then plain text.
-- A long reply is split into short pieces before Bulbul, and the pieces are joined
-  into one `.wav` file.
+## Desktop controls and privacy
 
----
+- Only the configured user in a private chat can operate the bot. Telegram processes chat content. Live Sarvam features send the corresponding audio, documents, prompts or text to Sarvam. Use non-sensitive samples for demos.
+- The dashboard listens only on 127.0.0.1 at a random private path. Keep the terminal URL out of screenshots and never publish the live dashboard. Set `OPEN_DASHBOARD=0` to prevent automatic browser opening.
+- The watcher keeps window titles in memory and stores only the site name, time and session counters. It never captures screenshots. `NUDGE_AFTER_SECONDS` defaults to 30, with a minimum of 5.
+- Windows focus mode can pause media, minimize windows and open a matching PDF or Word file, a new scratchpad or VS Code. Forced closing of Discord and Steam requires `ALLOW_FORCE_CLOSE=1`. Sending Ctrl+W requires `ALLOW_CLOSE_TAB=1`. Leave both off to protect unsaved work. Even with tab closing enabled, the bot requires an explicit command such as “Close this tab”.
+- Telegram input downloads are temporary. The local database `sankalp.db` contains worksheets, answers, deadlines and session data in plaintext. The Python demo uses `sample.db`. Notes and generated audio may remain in `Documents\SankalpNotes`. Keep personal files, tokens and databases out of Git.
 
-## Setup
+## Development and checks
 
-### 1. Check the requirements
+Run `python -m unittest discover -s tests -v` after installing dependencies. GitHub Actions runs on native ARM64 and x64 Windows. Each job extracts a clean ZIP into a Windows folder with spaces in its name. It runs the launcher, checks the dashboard with a synthetic microphone and opens the downloaded HTML directly in Chromium with networking off. No live keys are needed for CI. Install Playwright and Chromium with `python -m pip install playwright` and `python -m playwright install chromium`, then run `python checks/browser_voice.py` and `python checks/offline_demo.py`. The suite uses temporary databases, local HTTP requests and simulated external services. Run `python build_demo.py` after editing the dashboard to rebuild the offline HTML.
 
-- Windows 10 or 11
-- Python 3.10 or newer
-- A Telegram account
-- A Sarvam API key with access to the models above
-- VS Code, if you want the coding workspace (the bot falls back with a message)
+To record the standalone sample for a walkthrough, run `python checks/record_demo.py` after installing Chromium. The timestamped images are saved in `capture/`.
 
-### 2. Install the packages
+The bot and timers live in `bot.py`. Telegram worksheet controls live in `tutor.py`. The shared study logic is in `study.py` and `db.py`. The local dashboard uses `dashboard.py` and `web/`. Sarvam and Windows adapters live in `sarvam_suite.py` and `actions.py`.
 
-```bash
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-```
+Earlier short demos are also available for [20 seconds](sankalp_focus_demo_20s.mp4) and [30 seconds](sankalp_focus_demo_30s.mp4).
 
-### 3. Add your settings
-
-```bash
-copy .env.example .env
-```
-
-`.env.example` has these placeholders:
-
-| Name | What it is |
-| --- | --- |
-| `SARVAM_API_KEY` | Your key from the Sarvam dashboard |
-| `TELEGRAM_BOT_TOKEN` | The token from @BotFather |
-| `ALLOWED_USER_ID` | Your own Telegram numeric user ID |
-| `NUDGE_AFTER_SECONDS` | Seconds on a distraction site before a nudge. Default 30 |
-
-To find your user ID, talk to a bot like @userinfobot. Use the number, not your username.
-Only this user gets a reply.
-
-**Do not commit `.env`.** `.gitignore` already lists it, and it also lists `*.db`.
-
-### 4. Run the bot
-
-```bash
-python bot.py
-```
-
-Keep this window open. The bot stops when the process stops. Press `Ctrl+C` to
-stop it. Run one copy only: two copies with the same token give
-`Conflict: terminated by other getUpdates request`.
-
-Each incoming message adds one log line, `Update from <id>: <text>`. Use this line
-to check that a message reached the bot.
-
-Open your bot in Telegram, press **Start**, then send a text message or a voice note.
-Start with a short session: `focus on physics chapter 5 for 5 minutes`.
-
----
-
-## Privacy notes
-
-- **User ID lock.** Every handler and every button checks `ALLOWED_USER_ID` first.
-  Other users get no reply at all.
-- **Window titles stay local.** The watcher reads the active window title in memory.
-  It saves only the site name and the time to `sankalp.db`.
-- **No screenshots.** The bot does not take or send screenshots.
-- **No model output is run.** The model picks one action name. The bot checks that
-  name against a fixed list. Anything else becomes a plain text reply.
-- **Voice notes are deleted.** Telegram audio goes to a temp file, is transcribed,
-  and is removed in a `finally` block. `.gitignore` also blocks audio files.
-- **Local files only.** The bot writes notes, podcast scripts and audio to
-  `Documents\SankalpNotes`, and rows to `sankalp.db` in the project folder.
-- **Fixed local actions.** Focus mode runs `taskkill` only for `Discord.exe` and
-  `Steam.exe`. Tab close is one Ctrl+W. Folder open is Explorer on `Documents`.
-- **Your messages go to Sarvam.** Text, voice and documents you send are used for
-  the Sarvam calls listed above. Nothing else is sent.
-
----
-
-## Project files
-
-```
-.
-├── bot.py              # Telegram bot, commands, timer, watcher, reports
-├── sarvam_suite.py     # The Sarvam AI calls
-├── actions.py          # Allowlisted Windows automation
-├── db.py               # SQLite store: focus_sessions, deadlines, distractions
-├── requirements.txt    # Python packages
-├── .env.example        # Required settings, as placeholders
-├── .gitignore          # Keeps secrets, audio and the database out of git
-├── sankalp_focus_demo_20s.mp4   # Short demo video
-├── sankalp_focus_demo_30s.mp4   # Short demo video
-└── README.md
-```
-
-The database has three tables:
-
-- `focus_sessions`: task, planned minutes, status, distracted seconds, nudges
-- `deadlines`: title, due information
-- `distractions`: session id, site name, time
-
----
-
-## Limits today
-
-- The watcher reads the window title every 5 seconds, so a very short visit can be
-  missed. Distracted minutes are saved at each check.
-- The watcher knows only YouTube, Instagram and Netflix. Add a site in
-  `DISTRACTION_SITES` in `bot.py` to watch one more.
-- The watcher needs the Windows desktop. It does not work on a headless machine.
-- The timer needs the job queue. Without it, the bot starts focus mode and says the
-  timer is not available.
-- `taskkill` closes Discord and Steam fully. Unsaved work in those apps is lost.
-- "Close this tab" sends one Ctrl+W to the active window. Make the browser the active
-  window first.
-- Focus mode minimizes all windows with Win+D. Save your work before you start.
-- Saaras v4 works best on clips under 30 seconds.
-- Document AI runs as a job. A long PDF can take up to about a minute.
-- The end report counts nudges and distracted time. It cannot prove what you did on
-  the screen.
-- Prism needs a plan that includes it. The chat fallback keeps triage working without it.
-- One bot process per token. Two running copies make Telegram answer with
-  `Conflict: terminated by other getUpdates request`.
+Before a live demo, test one actual upload, a short Telugu-English recording and an unrelated YouTube tab on the target Windows laptop. Download the result, restart and send `/resume`. Keep the offline walkthrough handy if the network is unavailable.

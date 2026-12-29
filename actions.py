@@ -1,6 +1,7 @@
 """Safe, allowlisted Windows automation actions."""
 
 import os
+import secrets
 import re
 import shutil
 import subprocess
@@ -8,7 +9,8 @@ import tempfile
 import time
 from datetime import datetime
 
-import pyautogui
+if os.name == "nt":
+    import pyautogui
 
 # Programs that focus mode is allowed to close.
 DISTRACTION_PROCESSES = ("Discord.exe", "Steam.exe")
@@ -108,7 +110,7 @@ STOP_WORDS = {
 
 # Windows media helper. It pauses the media sessions directly and reports
 # what happened, so focus mode does not depend on a keyboard media key.
-_MEDIA_STATE_SCRIPT = r'''
+_MEDIA_STATE_SCRIPT = r"""
 param([string]$Mode = "pause")
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
@@ -140,7 +142,7 @@ try {
 } catch {
   "UNKNOWN"
 }
-'''
+"""
 
 
 def _media_state_script_path():
@@ -365,14 +367,15 @@ def find_study_file(task_name: str) -> str:
 def sanitize_name(task_name: str) -> str:
     """Turn a task name into a safe file name part."""
     safe = re.sub(r"[^A-Za-z0-9]+", "_", (task_name or "").strip()).strip("_")
-    return (safe[:40] or "study")
+    return safe[:40] or "study"
 
 
 def session_note_path(task_name: str) -> str:
     """Return the scratchpad path for a task, and create its folder."""
     folder = os.path.join(os.path.expanduser("~"), "Documents", "SankalpNotes")
     os.makedirs(folder, exist_ok=True)
-    return os.path.join(folder, f"{sanitize_name(task_name)}_session.md")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + secrets.token_hex(6)
+    return os.path.join(folder, f"{sanitize_name(task_name)}_{stamp}.md")
 
 
 def write_session_note(task_name: str, minutes: int, starter_content: str = "") -> str:
@@ -403,7 +406,7 @@ def write_session_note(task_name: str, minutes: int, starter_content: str = "") 
         "- [ ] Finish the task\n"
     )
     try:
-        with open(path, "w", encoding="utf-8") as note:
+        with open(path, "x", encoding="utf-8") as note:
             note.write(text)
     except OSError:
         return ""
@@ -472,8 +475,11 @@ def start_focus_mode(
     workspace_type is "coding" for code tasks, "study" for subjects, or
     "auto" to pick from the task name.
     """
+    if os.name != "nt":
+        return "Timer only. Desktop controls require Windows."
     media = _pause_media()
-    closed = _close_processes()
+    allow_close = os.getenv("ALLOW_FORCE_CLOSE", "0") == "1"
+    closed = _close_processes() if allow_close else []
     minimized = _minimize_windows()
 
     kind = (workspace_type or "auto").strip().lower()
@@ -488,7 +494,7 @@ def start_focus_mode(
     if closed:
         close_status = "closed: " + ", ".join(closed)
     else:
-        close_status = "no distraction programs were running"
+        close_status = "no apps closed" if allow_close else "force-close disabled"
 
     if media == "failed" or not minimized:
         media_status = "Background media or window control did not work"
@@ -504,9 +510,6 @@ def start_focus_mode(
         f"Focus mode on '{task_name}' for {minutes} min. "
         f"{media_status}. {workspace_status} {close_status}."
     )
-
-
-
 
 
 def active_window_title() -> str:
@@ -540,14 +543,36 @@ def active_window_title() -> str:
 
 def close_distraction_tab() -> str:
     """Close the active browser tab."""
+    if os.name != "nt" or os.getenv("ALLOW_CLOSE_TAB") != "1":
+        return "Tab close disabled. Use ALLOW_CLOSE_TAB=1 on Windows to enable it."
     pyautogui.hotkey("ctrl", "w")
     return "Closed the active browser tab."
 
 
 def open_study_folder(folder_path: str = None) -> str:
     """Open a folder in Windows Explorer. Default is the Documents folder."""
+    if os.name != "nt":
+        return "Explorer requires Windows."
     if not folder_path:
         folder_path = os.path.join(os.path.expanduser("~"), "Documents")
 
     subprocess.Popen(["explorer", folder_path])
     return f"Opened folder: {folder_path}"
+
+
+def reopen_workspace(task, kind):
+    """Return without force-closing apps or overwriting a scratchpad."""
+    if os.name != "nt":
+        return False
+    if kind == "coding":
+        return _open_coding_workspace()
+    match = find_study_file(task)
+    if match:
+        return _startfile(match)
+    folder = os.path.join(os.path.expanduser("~"), "Documents", "SankalpNotes")
+    prefix = sanitize_name(task) + "_"
+    if os.path.isdir(folder):
+        for filename in sorted(os.listdir(folder), reverse=True):
+            if filename.startswith(prefix) and filename.endswith(".md"):
+                return _startfile(os.path.join(folder, filename))
+    return False

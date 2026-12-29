@@ -1,4 +1,4 @@
-sarvamai
-python-telegram-bot[job-queue]
-python-dotenv
-pyautogui
+sarvamai==0.1.52
+python-telegram-bot[job-queue]==22.8
+python-dotenv==1.2.5
+pyautogui==0.9.54; sys_platform == "win32"

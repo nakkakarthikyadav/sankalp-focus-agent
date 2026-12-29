@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SankalpFocus · Study room</title>
+<link rel="icon" href="hill.svg">
+<link rel="stylesheet" href="style.css">
+<script src="api.js" defer></script>
+<script src="app.js" defer></script>
+<body>
+<header><nav>
+  <div class="brand"><svg viewBox="0 0 42 42" aria-hidden="true"><rect width="42" height="42" rx="13" fill="#154f47"/><path fill="#ffba79" d="M6 20 35 8 24 35l-5-11 11-12-15 10z"/><path fill="#fff" d="m15 22 15-10-11 12-3 6z"/></svg>Sankalp<span>Focus</span></div>
+  <div class="actions">
+    <button id="reset" hidden>New sample</button>
+    <a href="notes" id="export" class="btn"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download sheet</a>
+  </div>
+</nav></header>
+<main>
+  <div id="empty" hidden><h1>Ready for your first question?</h1><p>Send a PDF, a photo or /sample in your private Telegram chat.</p></div>
+  <section id="room" hidden>
+    <div class="heading">
+      <div><div class="kicker" id="mode"></div><h1 id="title"></h1></div>
+      <div id="due"></div>
+    </div>
+    <div class="layout">
+      <div class="left">
+        <section class="landscape">
+          <div class="row banner"><div class="clock-label"><span id="light"></span><span id="label">Focus sprint</span></div>
+            <button id="nudge" hidden>Try a nudge</button></div>
+          <div id="clock">25:00</div>
+          <div id="metrics"></div>
+        </section>
+        <section class="card task">
+          <div class="row"><strong class="kicker" id="number"></strong><button id="rescue" aria-expanded="false">I'm stuck <span>+</span></button></div>
+          <h2 id="question"></h2>
+          <div id="tools" hidden>
+            <div id="remembered" class="row" hidden><span>Helped last time</span><button id="forget">Forget</button></div>
+            <div class="choices">
+              <button data-tip="split">Break it down</button>
+              <button data-tip="start">Help me start</button>
+              <button data-tip="translate">Explain in Telugu</button>
+              <button data-tip="overwhelmed">Too much to do</button>
+              <button data-tip="afraid">Afraid to be wrong</button>
+              <button data-tip="challenge">I’m bored</button>
+              <button data-tip="rest">I’m tired</button>
+              <button data-tip="return">I got distracted</button>
+            </div>
+            <p id="tip" role="status"></p>
+            <button id="remember" hidden>This helped · remember it</button>
+          </div>
+          <div id="editor">
+            <textarea rows="4" aria-label="Your answer" id="answer" maxlength="3000" placeholder="Write your answer here…"></textarea>
+            <div class="row controls">
+              <button id="voice"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-4 0h8"/></svg><span id="voiceLabel"></span></button>
+              <button class="btn primary" id="save" disabled>Review answer</button>
+            </div>
+            <p id="help" hidden></p>
+          </div>
+          <a href="notes" id="finish" class="btn primary" hidden>Download completed sheet</a>
+        </section>
+      </div>
+      <aside>
+        <section class="card plan">
+          <div class="row"><h3>Study plan</h3><b id="count"></b></div>
+          <progress id="progress" aria-label="Answers saved"></progress>
+          <div id="list"></div>
+          <div id="first"></div>
+        </section>
+        <section class="card coach">
+          <div class="row"><h3><span class="spark">✦</span> Focus coach</h3><select id="coach" aria-label="Coach style"><option>Anna</option><option>Strict</option><option>Calm</option></select></div>
+          <p lang="te" id="greeting"></p><small id="english"></small>
+        </section>
+      </aside>
+    </div>
+    <footer><span>Student answers · Ungraded</span><span id="status"></span></footer>
+  </section>
+  <dialog id="mic" class="card" aria-labelledby="mic-title">
+    <div class="row"><h3 id="mic-title">Answer by voice</h3><button id="discard">Cancel</button></div>
+    <p id="mic-question"></p>
+    <p id="mic-info" role="status"></p>
+    <audio id="listen" controls hidden></audio>
+    <div class="row controls">
+      <button id="record" class="btn">Start recording</button>
+      <button id="transcribe" class="btn primary" hidden>Send to Sarvam</button>
+    </div>
+    <small>Audio stays on this laptop until you send it for transcription. You can edit the words before saving.</small>
+  </dialog>
+  <dialog id="interruption" class="card" aria-labelledby="interruption-title">
+    <div class="kicker">Sample interruption</div>
+    <h2 id="interruption-title">Is YouTube helping you study?</h2>
+    <p>Imagine you switched from a physics lesson to cricket highlights. The Windows bot would ask you this in Telegram.</p>
+    <p id="resume-at"></p>
+    <form method="dialog" class="row">
+      <button value="ignore">Ignore</button><button value="study">Studying</button>
+      <button value="return" class="btn primary">Take me back</button>
+    </form>
+    <small>This sample never reads your tabs. Choose “Take me back” to time your next confirmed answer.</small>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</main>
+</body></html>

@@ -19,6 +19,10 @@ venv/
 publish_posts.py
 checkpoint4_helper.py
 post_day4_x.py
+*.db-*
+.ruff_cache/
+.pytest_cache/
+SankalpFocus-check.txt
 post_day4_linkedin.py
 
 # Temporary audio, video and screenshots
@@ -31,3 +35,4 @@ post_day4_linkedin.py
 
 # Logs
 *.log
+capture/

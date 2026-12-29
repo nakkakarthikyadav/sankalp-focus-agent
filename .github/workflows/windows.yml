@@ -1,0 +1,55 @@
+name: Windows study workflow
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - name: Verify Python runs natively
+        run: python -c "import sysconfig; print(sysconfig.get_platform()); assert sysconfig.get_platform() == 'win-${{ matrix.arch }}'.replace('x64','amd64')"
+      - name: Extract a clean project ZIP into a path with spaces
+        run: |
+          git -c core.autocrlf=false archive --format=zip --prefix=SankalpFocus/ -o "$env:RUNNER_TEMP/project.zip" HEAD
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/project.zip" -DestinationPath "$env:RUNNER_TEMP/Study demo"
+      - name: Run the Windows launcher and verify the offline report
+        working-directory: ${{ runner.temp }}/Study demo/SankalpFocus
+        shell: cmd
+        run: |
+          call test-windows.cmd --offline
+          if errorlevel 1 exit /b 1
+          if exist .env exit /b 1
+          type SankalpFocus-check.txt
+          findstr /L /C:"[PASS] Offline bot and dashboard suite" SankalpFocus-check.txt || exit /b 1
+          findstr /L /C:"[NOT RUN] Telegram and Sarvam live services" SankalpFocus-check.txt || exit /b 1
+      - name: Check dashboard voice capture using a synthetic microphone
+        working-directory: ${{ runner.temp }}/Study demo/SankalpFocus
+        run: |
+          .\.venv\Scripts\python.exe -m pip install playwright==1.66.1
+          .\.venv\Scripts\python.exe -m playwright install chromium --only-shell
+          .\.venv\Scripts\python.exe checks/browser_voice.py
+      - name: Open the downloaded HTML offline and export a completed sheet
+        working-directory: ${{ runner.temp }}/Study demo/SankalpFocus
+        run: .\.venv\Scripts\python.exe checks/offline_demo.py

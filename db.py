@@ -22,6 +22,24 @@ from datetime import datetime, timedelta
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sankalp.db")
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS sheets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    due TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    version INTEGER NOT NULL DEFAULT 0,
+    questions TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS learners (
+    owner INTEGER PRIMARY KEY,
+    current INTEGER,
+    coach TEXT NOT NULL DEFAULT 'Anna'
+);
+CREATE TABLE IF NOT EXISTS coaching_preferences (
+    owner INTEGER PRIMARY KEY,
+    strategy TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS focus_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_name TEXT NOT NULL,
@@ -48,6 +66,11 @@ CREATE TABLE IF NOT EXISTS distractions (
 # New columns are added to an old database file without losing data.
 SESSION_COLUMNS = (
     ("distracted_seconds", "INTEGER NOT NULL DEFAULT 0"),
+    ("sheet_id", "INTEGER"),
+    ("requested_at", "INTEGER"),
+    ("recovery_seconds", "INTEGER"),
+    ("recoveries", "INTEGER NOT NULL DEFAULT 0"),
+    ("returns", "INTEGER NOT NULL DEFAULT 0"),
     ("nudges", "INTEGER NOT NULL DEFAULT 0"),
 )
 
@@ -86,7 +109,7 @@ def init_db() -> str:
     return DB_PATH
 
 
-def log_focus_session(task_name: str, minutes: int) -> int:
+def log_focus_session(task_name: str, minutes: int, sheet_id=None) -> int:
     """Save a new focus session and return its id.
 
     The session starts with status "active". Call complete_latest_session()
@@ -102,9 +125,9 @@ def log_focus_session(task_name: str, minutes: int) -> int:
 
     with _db() as conn:
         cursor = conn.execute(
-            "INSERT INTO focus_sessions (task_name, duration_minutes, status, created_at)"
-            " VALUES (?, ?, 'active', ?)",
-            (name, duration, _now()),
+            "INSERT INTO focus_sessions (task_name, duration_minutes, status, created_at, sheet_id)"
+            " VALUES (?, ?, 'active', ?, ?)",
+            (name, duration, _now(), sheet_id),
         )
         return cursor.lastrowid
 
@@ -116,8 +139,7 @@ def complete_latest_session() -> bool:
     """
     with _db() as conn:
         row = conn.execute(
-            "SELECT id FROM focus_sessions WHERE status = 'active'"
-            " ORDER BY id DESC LIMIT 1"
+            "SELECT id FROM focus_sessions WHERE status = 'active' ORDER BY id DESC LIMIT 1"
         ).fetchone()
         if row is None:
             return False
@@ -176,7 +198,7 @@ def get_session_report(session_id: int) -> dict:
     """Return the planned minutes, distracted seconds and nudge count."""
     with _db() as conn:
         row = conn.execute(
-            "SELECT task_name, duration_minutes, distracted_seconds, nudges"
+            "SELECT task_name, duration_minutes, distracted_seconds, nudges, returns, sheet_id, recovery_seconds, recoveries"
             " FROM focus_sessions WHERE id = ?",
             (int(session_id),),
         ).fetchone()
@@ -191,6 +213,10 @@ def get_session_report(session_id: int) -> dict:
         "task_name": row["task_name"],
         "planned_minutes": int(row["duration_minutes"]),
         "distracted_seconds": int(row["distracted_seconds"] or 0),
+        "returns": row["returns"],
+        "recoveries": row["recoveries"],
+        "recovery_seconds": row["recovery_seconds"],
+        "sheet_id": row["sheet_id"],
         "nudges": int(row["nudges"] or 0),
     }
 
@@ -244,12 +270,43 @@ def get_today_stats() -> dict:
             " WHERE status = 'completed' AND created_at LIKE ?",
             (today + "%",),
         ).fetchone()["total"]
-        active = conn.execute(
-            "SELECT COUNT(*) AS total FROM deadlines"
-        ).fetchone()["total"]
+        active = conn.execute("SELECT COUNT(*) AS total FROM deadlines").fetchone()["total"]
 
     return {
         "focus_minutes": int(minutes),
         "sessions_completed": int(completed),
         "active_deadlines": int(active),
     }
+
+
+def record_return(session_id):
+    with _db() as con:
+        con.execute(
+            "UPDATE focus_sessions SET returns=returns+1, requested_at=CAST(strftime('%s','now') AS INTEGER), recovery_seconds=NULL WHERE id=? AND status='active'",
+            (session_id,),
+        )
+
+
+def active_timer(sheet_id):
+    with _db() as con:
+        row = con.execute(
+            "SELECT * FROM focus_sessions WHERE status='active' AND sheet_id=? ORDER BY id DESC LIMIT 1",
+            (sheet_id,),
+        ).fetchone()
+    if row:
+        end = datetime.fromisoformat(row["created_at"]) + timedelta(minutes=row["duration_minutes"])
+        return dict(
+            end=int(end.timestamp()),
+            nudges=row["nudges"],
+            returns=row["returns"],
+            recoveries=row["recoveries"],
+            pending=row["requested_at"] is not None,
+            recovery=row["recovery_seconds"],
+        )
+    return None
+
+
+def retire_timers():
+    """The job queue is in memory. A restart cannot continue its old timers."""
+    with _db() as con:
+        con.execute("UPDATE focus_sessions SET status='interrupted' WHERE status='active'")
