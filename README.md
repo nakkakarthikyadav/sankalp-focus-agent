@@ -96,7 +96,7 @@ During answer capture, voice and text bypass the laptop command router. A versio
 
 ## Development and checks
 
-Run `python -m unittest discover -s tests -v` after installing dependencies. GitHub Actions runs this suite and a synthetic microphone check on Windows. No live keys are needed for CI. Install Playwright and Chromium with `python -m pip install playwright` and `python -m playwright install chromium`, then run `python checks/browser_voice.py`. The suite uses temporary databases, local HTTP requests and simulated external services. Run `python build_demo.py` after editing the dashboard to rebuild the offline HTML.
+Run `python -m unittest discover -s tests -v` after installing dependencies. GitHub Actions extracts a clean ZIP into a Windows folder with spaces in its name. It runs the launcher, checks the dashboard with a synthetic microphone and opens the downloaded HTML directly in Chromium with networking off. No live keys are needed for CI. Install Playwright and Chromium with `python -m pip install playwright` and `python -m playwright install chromium`, then run `python checks/browser_voice.py` and `python checks/offline_demo.py`. The suite uses temporary databases, local HTTP requests and simulated external services. Run `python build_demo.py` after editing the dashboard to rebuild the offline HTML.
 
 The bot and timers live in `bot.py`. Telegram worksheet controls live in `tutor.py`. The shared study logic is in `study.py` and `db.py`. The local dashboard uses `dashboard.py` and `web/`. Sarvam and Windows adapters live in `sarvam_suite.py` and `actions.py`.
 

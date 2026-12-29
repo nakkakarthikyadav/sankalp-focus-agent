@@ -19,7 +19,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Extract a clean project ZIP into a path with spaces
+        run: |
+          git -c core.autocrlf=false archive --format=zip --prefix=SankalpFocus/ -o "$env:RUNNER_TEMP/project.zip" HEAD
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/project.zip" -DestinationPath "$env:RUNNER_TEMP/Study demo"
       - name: Run the Windows launcher and verify the offline report
+        working-directory: ${{ runner.temp }}/Study demo/SankalpFocus
         shell: cmd
         run: |
           call test-windows.cmd --offline
@@ -29,7 +34,11 @@ jobs:
           findstr /L /C:"[PASS] Offline bot and dashboard suite" SankalpFocus-check.txt || exit /b 1
           findstr /L /C:"[NOT RUN] Telegram and Sarvam live services" SankalpFocus-check.txt || exit /b 1
       - name: Check dashboard voice capture using a synthetic microphone
+        working-directory: ${{ runner.temp }}/Study demo/SankalpFocus
         run: |
           .\.venv\Scripts\python.exe -m pip install playwright==1.66.1
           .\.venv\Scripts\python.exe -m playwright install chromium --only-shell
           .\.venv\Scripts\python.exe checks/browser_voice.py
+      - name: Open the downloaded HTML offline and export a completed sheet
+        working-directory: ${{ runner.temp }}/Study demo/SankalpFocus
+        run: .\.venv\Scripts\python.exe checks/offline_demo.py
