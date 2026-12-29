@@ -8,7 +8,15 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     env:
       PYTHONUTF8: '1'
@@ -19,6 +27,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - name: Verify Python runs natively
+        run: python -c "import sysconfig; print(sysconfig.get_platform()); assert sysconfig.get_platform() == 'win-${{ matrix.arch }}'.replace('x64','amd64')"
       - name: Extract a clean project ZIP into a path with spaces
         run: |
           git -c core.autocrlf=false archive --format=zip --prefix=SankalpFocus/ -o "$env:RUNNER_TEMP/project.zip" HEAD
