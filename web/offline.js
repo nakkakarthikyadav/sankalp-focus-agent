@@ -9,7 +9,7 @@ function fresh() {
   }));
   return {
     demo: true,
-    timer: { end: created + 1500, nudges: 0, returns: 0 },
+    timer: { end: created + 1500, nudges: 0, returns: 0, recoveries: 0 },
     sheet: {
       created,
       questions,
@@ -42,17 +42,37 @@ function persist() {
 persist();
 async function request(path, body) {
   local = latest() || local;
-  const s = local.sheet;
   if (path === "sample") local = fresh();
+  const s = local.sheet, clock = local.timer;
+  local.practice = true;
+  clock.recoveries ??= 0;
+  if (body?.key && body.key !== s.key) throw Error("Your question changed. Try again.");
+  if (path === "prefer") s.preferred = body.tip;
+  if (path === "practice") {
+    if (clock.end <= now()) throw Error("Start a new sample for another sprint.");
+    clock.nudges++;
+    if (body.choice === "return") {
+      clock.returns++;
+      clock.pending = true;
+      clock.requested = now();
+      clock.recovery = null;
+    }
+  }
   if (path === "coach") {
     s.coach = body.coach;
     s.greeting = sampleData.coaches[s.coach];
   }
-  if (path === "tip") return { tip: sampleData.tips[body.tip] };
+  if (path === "tip") return { tip: body.tip === "translate"
+    ? sampleData.telugu[s.done] : sampleData.tips[body.tip] };
   if (path === "save") {
     if (body.key !== s.key || !s.next)
       throw Error("Question changed. Please review the latest sheet.");
     s.questions[s.done++].answer = body.answer.trim();
+    if (clock.pending && clock.end >= now()) {
+      clock.recovery = Math.max(0, now() - clock.requested);
+      clock.recoveries++;
+      clock.pending = false;
+    }
     s.first ??= Math.max(0, now() - s.created);
     s.next = s.questions[s.done]?.prompt || "";
     s.key = s.key.split("-")[0] + "-" + s.done;
@@ -68,6 +88,12 @@ function download(e) {
     "SankalpFocus · Sample worksheet · Ungraded",
     s.done + "/" + s.total + " saved",
   ];
+  if (local.timer.nudges)
+    lines.push("Practice nudges · " + local.timer.nudges +
+      " · Return requests · " + local.timer.returns +
+      " · Returns followed by a save · " + local.timer.recoveries);
+  if (local.timer.recovery != null)
+    lines.push("Last return to save · " + local.timer.recovery + "s");
   s.questions.forEach((q, i) => {
     lines.push(
       "## " + (i + 1) + ". " + q.prompt,

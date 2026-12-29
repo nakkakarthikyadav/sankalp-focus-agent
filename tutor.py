@@ -18,7 +18,7 @@ def button(label, action, key=""):
     return Button(label, callback_data=f"work:{action}:{key}")
 
 
-async def show(message, uid, intro=""):
+async def show(message, uid, intro="", strategy=""):
     data = study.current(uid)
     if not data:
         await message.reply_text(
@@ -39,6 +39,8 @@ async def show(message, uid, intro=""):
         ]
     else:
         text += "\n\nEvery answer is saved. Review your work before submitting."
+    if strategy and data["next"] and strategy != data["preferred"]:
+        rows.append([button("This helped · remember it", "remember-" + strategy, key)])
     rows.append([button("Download sheet", "export", key), button("Library", "list", "0")])
     await message.reply_text(text, reply_markup=Keyboard(rows))
 
@@ -130,10 +132,23 @@ async def receive(message, context, text):
 async def rescue(message, context, data, action):
     uid = message.chat_id
     if action == "rescue":
-        rows = [[button(label, name, data["key"])] for name, label in study.RESCUE.items()]
+        preferred = data["preferred"]
+        rows = []
+        if preferred:
+            rows.append(
+                [button("Helped last time · " + study.RESCUE[preferred], preferred, data["key"])]
+            )
+        rows.extend(
+            [button(label, name, data["key"])]
+            for name, label in study.RESCUE.items()
+            if name != preferred
+        )
+        if preferred:
+            rows.append([button("Forget my choice", "forget", data["key"])])
         await message.reply_text("What’s getting in the way?", reply_markup=Keyboard(rows))
         return
     tip = study.TIPS.get(action, "")
+    strategy = action
     try:
         if action == "translate":
             tip = await asyncio.to_thread(
@@ -144,6 +159,8 @@ async def rescue(message, context, data, action):
             if steps:
                 tip = "\n".join(f"{i}. {step}" for i, step in enumerate(steps, 1))
     except Exception:
+        if not tip:
+            strategy = ""
         tip = tip or "Translation unavailable. Try /translate again later."
     if action == "return":
         await open_dashboard(context)
@@ -156,7 +173,11 @@ async def rescue(message, context, data, action):
             if action == "start"
             else " I’ll check back in one minute."
         )
-    await show(message, uid, tip[:1200])
+    current = study.current(uid)
+    if not current or current["key"] != data["key"]:
+        await show(message, uid, "Your question changed. Try the hint again.")
+        return
+    await show(message, uid, tip[:1200], strategy)
     await speak(context, uid, data["greeting"] + " " + tip[:350])
 
 
@@ -281,6 +302,13 @@ async def dispatch(context, msg, uid, action, key):
         raise study.Stale("This question changed. Send /resume.")
     elif action in ("export", "notes"):
         await send_sheet(msg, data)
+        return
+    elif action == "forget" or action.startswith("remember-"):
+        strategy = "" if action == "forget" else action.removeprefix("remember-")
+        study.prefer(uid, key, strategy)
+        await msg.reply_text(
+            "I’ll suggest that first next time." if strategy else "Preference cleared."
+        )
         return
     elif data["next"]:
         if action in ("answer", "edit"):

@@ -141,10 +141,30 @@ class Handler(BaseHTTPRequestHandler):
                 study.change(uid, body.get("key"), body.get("answer"))
             elif route == "coach":
                 study.coach(uid, body.get("coach"))
+            elif route == "prefer":
+                study.prefer(uid, body.get("key"), body.get("tip"))
             elif route == "sample" and self.server.demo:
                 sample(uid)
-            elif route == "tip" and body.get("tip") in study.TIPS:
-                return self.send({"tip": study.TIPS[body["tip"]]})
+            elif route == "tip" and body.get("tip") in study.RESCUE:
+                data = study.current(uid)
+                if not data or data["key"] != body.get("key") or not data["next"]:
+                    raise study.Stale("Question changed. Choose a hint again.")
+                action = body["tip"]
+                if action == "translate":
+                    if self.server.demo:
+                        tip = study.TELUGU_SAMPLE[data["done"]]
+                    else:
+                        from sarvam_suite import translate_task_mayura
+
+                        try:
+                            tip = translate_task_mayura(data["next"], "auto", "te-IN")
+                        except Exception:
+                            return self.send(
+                                {"error": "Translation unavailable. Try another hint."}, status=502
+                            )
+                else:
+                    tip = study.TIPS[action]
+                return self.send({"tip": tip})
             else:
                 return self.send({}, status=404)
             self.state()

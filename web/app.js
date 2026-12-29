@@ -33,8 +33,10 @@ function tick() {
         ? "Focus sprint"
         : "Sprint finished";
   el("metrics").textContent =
-    timer?.recovery != null
-      ? "Return to next save · " + timer.recovery + "s"
+    timer?.pending && left
+      ? "Back on task · Save an answer to see your time"
+      : timer?.recovery != null
+      ? "Return to save · " + timer.recovery + "s · " + timer.recoveries + " completed"
       : timer
         ? timer.nudges + " nudges   ·   " + timer.returns + " return requests"
         : "Start a sprint in Telegram";
@@ -63,7 +65,7 @@ function editor(preview) {
   review = preview;
   input.readOnly = review;
   el("save").disabled = busy || !input.value.trim();
-  el("save").textContent = review ? "Confirm & save ✓" : "Review answer →";
+  el("save").textContent = review ? "Confirm & save ✓" : "Review answer";
   el("voiceLabel").textContent = review
     ? "Edit answer"
     : demo
@@ -91,7 +93,13 @@ function render(response) {
   el("coach").value = sheet.coach;
   el("greeting").textContent = sheet.greeting;
   el("english").textContent = english[sheet.coach];
+  renderChoice();
   if (!changed) return;
+  if (el("interruption").open) el("interruption").close("stale");
+  el("nudge").hidden = !Boolean(response.practice && sheet.next);
+  currentTip = "";
+  hintSerial++;
+  el("remember").hidden = true;
   if (el("mic").open) {
     el("mic").close();
     toast("The question changed. Recording cancelled.");
@@ -117,6 +125,7 @@ function render(response) {
   el("finish").hidden = Boolean(sheet.next);
   el("tools").hidden = true;
   el("rescue").setAttribute("aria-expanded", "false");
+  el("rescue").querySelector("span").textContent = "+";
   el("tip").textContent = "";
   el("first").textContent =
     sheet.first === null
@@ -154,19 +163,61 @@ el("coach").onchange = (e) => sync("coach", { coach: e.target.value });
 el("rescue").onclick = () => {
   el("tools").hidden = !el("tools").hidden;
   el("rescue").setAttribute("aria-expanded", String(!el("tools").hidden));
+  el("rescue").querySelector("span").textContent = el("tools").hidden ? "+" : "−";
 };
-document.querySelectorAll("[data-tip]").forEach(
-  (b) =>
-    (b.onclick = async () => {
-      try {
-        el("tip").textContent = (
-          await request("tip", { tip: b.dataset.tip })
-        ).tip;
-      } catch {
-        toast("Reconnect to the dashboard and try again.");
-      }
-    }),
-);
+let currentTip = "", hintSerial = 0;
+const tipButtons = Array.from(document.querySelectorAll("[data-tip]"));
+function renderChoice() {
+  el("remembered").hidden = !sheet.preferred;
+  el("remember").hidden = !currentTip || sheet.preferred === currentTip;
+  const panel = document.querySelector(".choices");
+  const first = tipButtons.find(b => b.dataset.tip === sheet.preferred);
+  if (panel.dataset.choice !== (sheet.preferred || "")) {
+    panel.dataset.choice = sheet.preferred || "";
+    panel.replaceChildren(...tipButtons);
+    if (first) panel.prepend(first);
+  }
+}
+tipButtons.forEach((b) => {
+  b.onclick = async () => {
+    const key = sheet.key, order = ++hintSerial;
+    const tip = b.dataset.tip;
+    currentTip = "";
+    renderChoice();
+    el("tip").textContent = "Finding a starting point…";
+    try {
+      const result = await request("tip", {tip, key});
+      if (key !== sheet.key || order !== hintSerial) return;
+      currentTip = tip;
+      el("tip").lang = tip === "translate" ? "te" : "en";
+      el("tip").textContent = result.tip;
+      renderChoice();
+    } catch (err) {
+      if (order === hintSerial) el("tip").textContent = err.message;
+    }
+  };
+});
+el("remember").onclick = () => {
+  if (currentTip) sync("prefer", {key: sheet.key, tip: currentTip}, "Saved for next time.");
+};
+el("forget").onclick = () => sync("prefer", {key: sheet.key, tip: ""}, "Preference cleared.");
+el("nudge").onclick = () => {
+  if (!timer || timer.end <= Date.now()/1000) return toast("Start a new sample to try a nudge.");
+  const modal = el("interruption");
+  modal.returnValue = "ignore";
+  modal.dataset.question = sheet.key;
+  el("resume-at").textContent = "Waiting for you · " + sheet.next;
+  modal.showModal();
+};
+el("interruption").onclose = async (e) => {
+  const choice = e.target.returnValue;
+  const key = e.target.dataset.question;
+  if (choice === "stale" || key !== sheet.key) return;
+  const msg = choice === "return" ? "You’re back. Confirm an answer to finish the return."
+    : choice === "study" ? "Lesson marked as study." : "Nudge dismissed.";
+  await sync("practice", {choice, key}, msg);
+  if (choice === "return" && key === sheet.key) input.focus();
+};
 input.oninput = () => editor(false);
 el("save").onclick = () => {
   if (!review) return editor(true);

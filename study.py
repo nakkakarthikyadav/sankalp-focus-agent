@@ -15,16 +15,29 @@ COACHES = {
 RESCUE = {
     "translate": "Explain in Telugu",
     "split": "Break it down",
+    "overwhelmed": "Too much to do",
+    "afraid": "Afraid to be wrong",
+    "challenge": "I’m bored",
     "rest": "I’m tired",
     "start": "Help me start",
     "return": "I got distracted",
 }
 TIPS = {
     "split": "1. List what you know.\n2. Underline what is being asked.\n3. Connect the two with one rule or example.",
+    "overwhelmed": "Cover the other questions. Pick one word in this question you recognise and explain it in one sentence.",
+    "afraid": "Try a rough answer starting with “My guess is …”. You can edit it before saving. This sheet is ungraded.",
+    "challenge": "Make it a challenge. Explain this idea to a younger friend in twelve words or fewer. Then add one example.",
     "rest": "Look away from the screen and relax your shoulders. Take three slow breaths, then read just the first line.",
     "start": "Try a two-minute first draft. Finish the sentence “What I know so far is …”",
     "return": "Put the other tab aside. Read the question aloud once, then describe the first thing that comes to mind.",
 }
+TELUGU_SAMPLE = [
+    "న్యూటన్ మొదటి గమన నియమాన్ని మీ సొంత మాటల్లో చెప్పండి.",
+    "బస్సు అకస్మాత్తుగా ఆగినప్పుడు ప్రయాణికులు ఎందుకు ముందుకు వాలుతారు?",
+    "2 కిలోల ద్రవ్యరాశి ఉన్న వస్తువుపై 10 న్యూటన్ల నికర బలం పనిచేస్తే దాని త్వరణం ఎంత?",
+    "న్యూటన్ మూడవ గమన నియమానికి రోజువారీ జీవితంలో ఒక ఉదాహరణ చెప్పండి.",
+    "బలం మారకుండా ద్రవ్యరాశి రెట్టింపైతే త్వరణం ఎలా మారుతుంది?",
+]
 SAMPLE = [
     "State Newton’s first law of motion in your own words.",
     "Why do passengers lean forward when a moving bus stops suddenly?",
@@ -93,6 +106,25 @@ def coach(uid, name=None):
         return row[0] if row else "Anna"
 
 
+def prefer(uid, key, action):
+    """Remember one explicitly selected strategy. Empty string forgets it."""
+    if action != "" and action not in RESCUE:
+        raise ValueError("Unknown strategy.")
+    with db._db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        data = _read(con, uid)
+        if not data or data["key"] != key or (action and not data["next"]):
+            raise Stale("Your worksheet changed. Open the latest question.")
+        if action:
+            con.execute(
+                "INSERT INTO coaching_preferences(owner,strategy) VALUES (?,?) "
+                "ON CONFLICT(owner) DO UPDATE SET strategy=excluded.strategy",
+                (uid, action),
+            )
+        else:
+            con.execute("DELETE FROM coaching_preferences WHERE owner=?", (uid,))
+
+
 def _read(con, uid):
     row = con.execute(
         "SELECT s.*,l.coach FROM sheets s JOIN learners l ON l.current=s.id AND l.owner=s.owner WHERE l.owner=?",
@@ -102,6 +134,10 @@ def _read(con, uid):
         return None
     data = dict(row)
     del data["owner"]
+    preference = con.execute(
+        "SELECT strategy FROM coaching_preferences WHERE owner=?", (uid,)
+    ).fetchone()
+    data["preferred"] = preference[0] if preference and preference[0] in RESCUE else ""
     questions = data["questions"] = json.loads(data["questions"])
     data["done"] = sum(bool(q["answer"]) for q in questions)
     data["total"] = len(questions)
@@ -130,7 +166,8 @@ def change(uid, key, value, edit=False):
         else:
             item.update(answer=clean(value, 3000), saved=int(time.time()))
             con.execute(
-                """UPDATE focus_sessions SET recovery_seconds=max(0, ?-requested_at), requested_at=NULL
+                """UPDATE focus_sessions SET recovery_seconds=max(0, ?-requested_at), requested_at=NULL,
+                   recoveries=recoveries+1
                    WHERE sheet_id=? AND requested_at IS NOT NULL AND status='active'
                    AND datetime(created_at, '+'||duration_minutes||' minutes') >= datetime('now','localtime')""",
                 (item["saved"], data["id"]),

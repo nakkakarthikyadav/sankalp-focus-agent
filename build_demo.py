@@ -19,7 +19,9 @@ def build():
         "data:image/svg+xml;base64," + base64.b64encode((web / "hill.svg").read_bytes()).decode()
     )
     js = read("app.js")
-    data = dict(questions=study.SAMPLE, coaches=study.COACHES, tips=study.TIPS)
+    data = dict(
+        questions=study.SAMPLE, coaches=study.COACHES, tips=study.TIPS, telugu=study.TELUGU_SAMPLE
+    )
     js = "const sampleData = " + json.dumps(data) + ";\n" + read("offline.js") + "\n" + js
     js = js.replace(
         "The current sample will no longer be shown.",

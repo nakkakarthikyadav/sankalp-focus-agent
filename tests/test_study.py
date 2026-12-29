@@ -142,6 +142,49 @@ class Store(unittest.TestCase):
         db.retire_timers()
         self.assertIsNone(db.active_timer(sid))
 
+    def test_preference_is_explicit_private_and_optional(self):
+        study.create(7, "Physics", ["A", "B"])
+        key = study.current(7)["key"]
+        self.assertEqual(study.current(7)["preferred"], "")
+        study.prefer(7, key, "afraid")
+        study.create(8, "Other", ["Test"])
+        self.assertEqual(study.current(8)["preferred"], "")
+        with self.assertRaises(ValueError):
+            study.prefer(7, key, "unrecognised")
+        data = study.change(7, key, "My words")
+        with self.assertRaises(study.Stale):
+            study.prefer(7, key, "challenge")
+        self.assertEqual(data["preferred"], "afraid")
+        self.assertNotIn("afraid", study.export(data))
+        study.create(7, "New", ["Question"])
+        self.assertEqual(study.current(7)["preferred"], "afraid")
+        study.prefer(7, study.current(7)["key"], "")
+        self.assertEqual(study.current(7)["preferred"], "")
+
+    def test_returns_count_distinct_confirmed_saves(self):
+        sid = study.create(1, "Reading", ["A", "B", "C"])
+        timer = db.log_focus_session("Reading", 25, sid)
+        db.record_return(timer)
+        db.record_return(timer)
+        data = study.change(1, study.current(1)["key"], "Corrected prompt", edit=True)
+        self.assertEqual(db.active_timer(sid)["recoveries"], 0)
+        data = study.change(1, data["key"], "First")
+        data = study.change(1, data["key"], "Second")
+        self.assertEqual(db.active_timer(sid)["recoveries"], 1)
+        db.record_return(timer)
+        study.change(1, data["key"], "Third")
+        self.assertEqual(db.get_session_report(timer)["recoveries"], 2)
+        self.assertEqual(db.get_session_report(timer)["returns"], 3)
+
+    def test_late_save_does_not_count_as_recovery(self):
+        sid = study.create(1, "Math", ["A"])
+        timer = db.log_focus_session("Math", 1, sid)
+        db.record_return(timer)
+        with db._db() as conn:
+            conn.execute("UPDATE focus_sessions SET created_at='2010-01-01T00:00:00'")
+        study.change(1, study.current(1)["key"], "First")
+        self.assertEqual(db.get_session_report(timer)["recoveries"], 0)
+
     def test_dashboard(self):
         dashboard.sample(1)
         server = dashboard.serve(1)
@@ -169,7 +212,15 @@ class Store(unittest.TestCase):
             urlopen(origin + "/state", timeout=3)
         with self.assertRaises(HTTPError):
             post("sample", {})
+        choice = dict(key=body["key"], tip="translate")
+        with patch.object(suite, "translate_task_mayura", return_value="అర్థం") as translate:
+            self.assertEqual(post("tip", choice)["tip"], "అర్థం")
+            translate.assert_called_once_with(study.SAMPLE[0], "auto", "te-IN")
+        self.assertEqual(post("prefer", choice)["sheet"]["preferred"], "translate")
         self.assertEqual(post("save", body)["sheet"]["done"], 1)
+        with self.assertRaises(HTTPError) as error:
+            post("prefer", choice)
+        self.assertEqual(error.exception.code, 409)
         with self.assertRaises(HTTPError) as exc:
             post("save", body)
         self.assertEqual(exc.exception.code, 409)
@@ -336,6 +387,20 @@ class Telegram(unittest.IsolatedAsyncioTestCase):
             with patch.object(suite, "translate_task_mayura", return_value="తెలుగు") as translate:
                 await self.click("work:translate:" + key)
                 translate.assert_called_once_with(study.SAMPLE[0], "auto", "te-IN")
+
+    async def test_coaching_remembers_only_on_request(self):
+        await self.run_command("/sample")
+        key = study.current(7)["key"]
+        with patch.object(tutor, "speak", new_callable=AsyncMock):
+            await self.click("work:overwhelmed:" + key)
+        self.assertIn("one word", self.msg.reply_text.call_args.args[0])
+        self.assertEqual(study.current(7)["preferred"], "")
+        await self.click("work:remember-overwhelmed:" + key)
+        await self.run_command("/stuck")
+        buttons = self.msg.reply_text.call_args.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual(buttons[0][0].callback_data, "work:overwhelmed:" + key)
+        await self.click("work:forget:" + key)
+        self.assertEqual(study.current(7)["preferred"], "")
 
     async def test_document_ai_pipeline(self):
         client = Mock()

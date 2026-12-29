@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS learners (
     current INTEGER,
     coach TEXT NOT NULL DEFAULT 'Anna'
 );
+CREATE TABLE IF NOT EXISTS coaching_preferences (
+    owner INTEGER PRIMARY KEY,
+    strategy TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS focus_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_name TEXT NOT NULL,
@@ -65,6 +69,7 @@ SESSION_COLUMNS = (
     ("sheet_id", "INTEGER"),
     ("requested_at", "INTEGER"),
     ("recovery_seconds", "INTEGER"),
+    ("recoveries", "INTEGER NOT NULL DEFAULT 0"),
     ("returns", "INTEGER NOT NULL DEFAULT 0"),
     ("nudges", "INTEGER NOT NULL DEFAULT 0"),
 )
@@ -193,7 +198,7 @@ def get_session_report(session_id: int) -> dict:
     """Return the planned minutes, distracted seconds and nudge count."""
     with _db() as conn:
         row = conn.execute(
-            "SELECT task_name, duration_minutes, distracted_seconds, nudges, returns, sheet_id, recovery_seconds"
+            "SELECT task_name, duration_minutes, distracted_seconds, nudges, returns, sheet_id, recovery_seconds, recoveries"
             " FROM focus_sessions WHERE id = ?",
             (int(session_id),),
         ).fetchone()
@@ -209,6 +214,7 @@ def get_session_report(session_id: int) -> dict:
         "planned_minutes": int(row["duration_minutes"]),
         "distracted_seconds": int(row["distracted_seconds"] or 0),
         "returns": row["returns"],
+        "recoveries": row["recoveries"],
         "recovery_seconds": row["recovery_seconds"],
         "sheet_id": row["sheet_id"],
         "nudges": int(row["nudges"] or 0),
@@ -293,6 +299,8 @@ def active_timer(sheet_id):
             end=int(end.timestamp()),
             nudges=row["nudges"],
             returns=row["returns"],
+            recoveries=row["recoveries"],
+            pending=row["requested_at"] is not None,
             recovery=row["recovery_seconds"],
         )
     return None

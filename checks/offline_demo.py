@@ -29,7 +29,16 @@ def exercise():
         page.click("#rescue")
         page.click('[data-tip="split"]')
         expect(page.locator("#tip")).not_to_be_empty()
+        page.click('[data-tip="translate"]')
+        expect(page.locator("#tip")).to_contain_text("న్యూటన్")
+        page.click("#remember")
         page.click("#rescue")
+        page.click("#nudge")
+        page.click('[value="study"]')
+        expect(page.locator("#metrics")).to_contain_text("0 return requests")
+        page.click("#nudge")
+        page.click('[value="return"]')
+        expect(page.locator("#metrics")).to_contain_text("Back on task")
         answer = "జడత్వం means inertia. <example>"
         for n in range(5):
             page.click("#voice")
@@ -45,6 +54,12 @@ def exercise():
                 page.reload()
                 expect(count).to_have_text("1 / 5 saved")
                 expect(page.locator("#coach")).to_have_value("Calm")
+                expect(page.locator("#metrics")).to_contain_text("1 completed")
+                page.click("#rescue")
+                expect(page.locator(".choices button").first).to_have_text("Explain in Telugu")
+                page.click("#forget")
+                expect(page.locator("#remembered")).to_be_hidden()
+                page.click("#rescue")
                 page.click("summary")
                 expect(page.locator("details p")).to_have_text(answer)
                 for width in (320, 390, 768, 1024, 1360):
@@ -54,6 +69,7 @@ def exercise():
             page.click("#finish")
         sheet = download.value.path().read_text(encoding="utf-8")
         assert "5/5 saved" in sheet and answer in sheet
+        assert "Returns followed by a save · 1" in sheet
         page.click("#reset")
         expect(count).to_have_text("0 / 5 saved")
         page.reload()

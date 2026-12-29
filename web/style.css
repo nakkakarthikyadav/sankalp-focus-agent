@@ -509,3 +509,32 @@ footer {
   background: #923a24;
   color: white;
 }
+.banner { flex-wrap: wrap; gap: 6px; }
+#nudge {
+  color: var(--ink);
+  background: #fff5e5;
+  padding: 9px 14px;
+  border-radius: 12px;
+}
+#nudge:hover { background: #ffcd9e; }
+#interruption { color: var(--ink); width: min(92vw, 490px); }
+#interruption::backdrop { background: rgb(9 37 32 / 55%); }
+#interruption p { line-height: 1.5; }
+#resume-at { margin: 15px 0 23px; padding: 14px; background: #edf6ed; border-radius: 12px; }
+#interruption .row { flex-wrap: wrap; }
+#interruption small { display: block; margin-top: 22px; }
+#remembered { font-size: 14px; margin-bottom: 12px; }
+#remembered:not([hidden]) + .choices button:first-child,
+#remember { background: #176254; color: white; padding: 8px 11px; border-radius: 9px; }
+#remember { margin-top: 12px; }
+#tip:empty { margin: 0; }
+#tip { font-size: 1rem; }
+select {
+  appearance: none;
+  padding-right: 28px;
+  background: #fffaf3 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23163d38' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
+}
+@media(max-width: 520px) {
+  #nudge { padding: 7px 9px; }
+  #metrics { max-width: 62%; line-height: 1.45; }
+}

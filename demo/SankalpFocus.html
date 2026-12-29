@@ -515,6 +515,35 @@ footer {
   background: #923a24;
   color: white;
 }
+.banner { flex-wrap: wrap; gap: 6px; }
+#nudge {
+  color: var(--ink);
+  background: #fff5e5;
+  padding: 9px 14px;
+  border-radius: 12px;
+}
+#nudge:hover { background: #ffcd9e; }
+#interruption { color: var(--ink); width: min(92vw, 490px); }
+#interruption::backdrop { background: rgb(9 37 32 / 55%); }
+#interruption p { line-height: 1.5; }
+#resume-at { margin: 15px 0 23px; padding: 14px; background: #edf6ed; border-radius: 12px; }
+#interruption .row { flex-wrap: wrap; }
+#interruption small { display: block; margin-top: 22px; }
+#remembered { font-size: 14px; margin-bottom: 12px; }
+#remembered:not([hidden]) + .choices button:first-child,
+#remember { background: #176254; color: white; padding: 8px 11px; border-radius: 9px; }
+#remember { margin-top: 12px; }
+#tip:empty { margin: 0; }
+#tip { font-size: 1rem; }
+select {
+  appearance: none;
+  padding-right: 28px;
+  background: #fffaf3 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23163d38' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
+}
+@media(max-width: 520px) {
+  #nudge { padding: 7px 9px; }
+  #metrics { max-width: 62%; line-height: 1.45; }
+}
 </style>
 
 
@@ -536,7 +565,8 @@ footer {
     <div class="layout">
       <div class="left">
         <section class="landscape">
-          <div class="clock-label"><span id="light"></span><span id="label">Focus sprint</span></div>
+          <div class="row banner"><div class="clock-label"><span id="light"></span><span id="label">Focus sprint</span></div>
+            <button id="nudge" hidden>Try a nudge</button></div>
           <div id="clock">25:00</div>
           <div id="metrics"></div>
         </section>
@@ -544,18 +574,29 @@ footer {
           <div class="row"><strong class="kicker" id="number"></strong><button id="rescue" aria-expanded="false">I'm stuck <span>+</span></button></div>
           <h2 id="question"></h2>
           <div id="tools" hidden>
-            <div class="choices"><button data-tip="split">Break it down</button><button data-tip="start">Help me start</button><button data-tip="rest">I’m tired</button><button data-tip="return">I got distracted</button></div>
+            <div id="remembered" class="row" hidden><span>Helped last time</span><button id="forget">Forget</button></div>
+            <div class="choices">
+              <button data-tip="split">Break it down</button>
+              <button data-tip="start">Help me start</button>
+              <button data-tip="translate">Explain in Telugu</button>
+              <button data-tip="overwhelmed">Too much to do</button>
+              <button data-tip="afraid">Afraid to be wrong</button>
+              <button data-tip="challenge">I’m bored</button>
+              <button data-tip="rest">I’m tired</button>
+              <button data-tip="return">I got distracted</button>
+            </div>
             <p id="tip" role="status"></p>
+            <button id="remember" hidden>This helped · remember it</button>
           </div>
           <div id="editor">
             <textarea rows="4" aria-label="Your answer" id="answer" maxlength="3000" placeholder="Write your answer here…"></textarea>
             <div class="row controls">
               <button id="voice"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-4 0h8"/></svg><span id="voiceLabel"></span></button>
-              <button class="btn primary" id="save" disabled>Review answer →</button>
+              <button class="btn primary" id="save" disabled>Review answer</button>
             </div>
             <p id="help" hidden></p>
           </div>
-          <a href="notes" id="finish" class="btn primary" hidden>Download completed sheet ↓</a>
+          <a href="notes" id="finish" class="btn primary" hidden>Download completed sheet</a>
         </section>
       </div>
       <aside>
@@ -584,10 +625,21 @@ footer {
     </div>
     <small>Audio stays on this laptop until you send it for transcription. You can edit the words before saving.</small>
   </dialog>
+  <dialog id="interruption" class="card" aria-labelledby="interruption-title">
+    <div class="kicker">Sample interruption</div>
+    <h2 id="interruption-title">Is YouTube helping you study?</h2>
+    <p>Imagine you switched from a physics lesson to cricket highlights. The Windows bot would ask you this in Telegram.</p>
+    <p id="resume-at"></p>
+    <form method="dialog" class="row">
+      <button value="ignore">Ignore</button><button value="study">Studying</button>
+      <button value="return" class="btn primary">Take me back</button>
+    </form>
+    <small>This sample never reads your tabs. Choose “Take me back” to time your next confirmed answer.</small>
+  </dialog>
   <div id="notice" role="status" hidden></div>
 </main>
 <script>
-const sampleData = {"questions": ["State Newton\u2019s first law of motion in your own words.", "Why do passengers lean forward when a moving bus stops suddenly?", "What is the acceleration of a 2 kg object when a net force of 10 N acts on it?", "Give an everyday example of Newton\u2019s third law.", "How does doubling the mass change acceleration if the force stays the same?"], "coaches": {"Anna": "\u0c30\u0c3e, \u0c15\u0c32\u0c3f\u0c38\u0c3f \u0c1a\u0c47\u0c26\u0c4d\u0c26\u0c3e\u0c02. \u0c12\u0c15\u0c4d\u0c15 \u0c2a\u0c4d\u0c30\u0c36\u0c4d\u0c28\u0c24\u0c4b \u0c2e\u0c4a\u0c26\u0c32\u0c41 \u0c2a\u0c46\u0c21\u0c26\u0c3e\u0c02!", "Strict": "\u0c07\u0c2a\u0c4d\u0c2a\u0c41\u0c21\u0c41 \u0c12\u0c15\u0c4d\u0c15 \u0c2a\u0c4d\u0c30\u0c36\u0c4d\u0c28. \u0c30\u0c46\u0c02\u0c21\u0c41 \u0c28\u0c3f\u0c2e\u0c3f\u0c37\u0c3e\u0c32\u0c4d\u0c32\u0c4b \u0c2e\u0c4a\u0c26\u0c1f\u0c3f \u0c35\u0c3e\u0c15\u0c4d\u0c2f\u0c02 \u0c30\u0c3e\u0c2f\u0c3f.", "Calm": "\u0c28\u0c46\u0c2e\u0c4d\u0c2e\u0c26\u0c3f\u0c17\u0c3e \u0c0a\u0c2a\u0c3f\u0c30\u0c3f \u0c24\u0c40\u0c38\u0c41\u0c15\u0c4b. \u0c12\u0c15\u0c4d\u0c15 \u0c1a\u0c3f\u0c28\u0c4d\u0c28 \u0c05\u0c21\u0c41\u0c17\u0c41 \u0c1a\u0c3e\u0c32\u0c41."}, "tips": {"split": "1. List what you know.\n2. Underline what is being asked.\n3. Connect the two with one rule or example.", "rest": "Look away from the screen and relax your shoulders. Take three slow breaths, then read just the first line.", "start": "Try a two-minute first draft. Finish the sentence \u201cWhat I know so far is \u2026\u201d", "return": "Put the other tab aside. Read the question aloud once, then describe the first thing that comes to mind."}};
+const sampleData = {"questions": ["State Newton\u2019s first law of motion in your own words.", "Why do passengers lean forward when a moving bus stops suddenly?", "What is the acceleration of a 2 kg object when a net force of 10 N acts on it?", "Give an everyday example of Newton\u2019s third law.", "How does doubling the mass change acceleration if the force stays the same?"], "coaches": {"Anna": "\u0c30\u0c3e, \u0c15\u0c32\u0c3f\u0c38\u0c3f \u0c1a\u0c47\u0c26\u0c4d\u0c26\u0c3e\u0c02. \u0c12\u0c15\u0c4d\u0c15 \u0c2a\u0c4d\u0c30\u0c36\u0c4d\u0c28\u0c24\u0c4b \u0c2e\u0c4a\u0c26\u0c32\u0c41 \u0c2a\u0c46\u0c21\u0c26\u0c3e\u0c02!", "Strict": "\u0c07\u0c2a\u0c4d\u0c2a\u0c41\u0c21\u0c41 \u0c12\u0c15\u0c4d\u0c15 \u0c2a\u0c4d\u0c30\u0c36\u0c4d\u0c28. \u0c30\u0c46\u0c02\u0c21\u0c41 \u0c28\u0c3f\u0c2e\u0c3f\u0c37\u0c3e\u0c32\u0c4d\u0c32\u0c4b \u0c2e\u0c4a\u0c26\u0c1f\u0c3f \u0c35\u0c3e\u0c15\u0c4d\u0c2f\u0c02 \u0c30\u0c3e\u0c2f\u0c3f.", "Calm": "\u0c28\u0c46\u0c2e\u0c4d\u0c2e\u0c26\u0c3f\u0c17\u0c3e \u0c0a\u0c2a\u0c3f\u0c30\u0c3f \u0c24\u0c40\u0c38\u0c41\u0c15\u0c4b. \u0c12\u0c15\u0c4d\u0c15 \u0c1a\u0c3f\u0c28\u0c4d\u0c28 \u0c05\u0c21\u0c41\u0c17\u0c41 \u0c1a\u0c3e\u0c32\u0c41."}, "tips": {"split": "1. List what you know.\n2. Underline what is being asked.\n3. Connect the two with one rule or example.", "overwhelmed": "Cover the other questions. Pick one word in this question you recognise and explain it in one sentence.", "afraid": "Try a rough answer starting with \u201cMy guess is \u2026\u201d. You can edit it before saving. This sheet is ungraded.", "challenge": "Make it a challenge. Explain this idea to a younger friend in twelve words or fewer. Then add one example.", "rest": "Look away from the screen and relax your shoulders. Take three slow breaths, then read just the first line.", "start": "Try a two-minute first draft. Finish the sentence \u201cWhat I know so far is \u2026\u201d", "return": "Put the other tab aside. Read the question aloud once, then describe the first thing that comes to mind."}, "telugu": ["\u0c28\u0c4d\u0c2f\u0c42\u0c1f\u0c28\u0c4d \u0c2e\u0c4a\u0c26\u0c1f\u0c3f \u0c17\u0c2e\u0c28 \u0c28\u0c3f\u0c2f\u0c2e\u0c3e\u0c28\u0c4d\u0c28\u0c3f \u0c2e\u0c40 \u0c38\u0c4a\u0c02\u0c24 \u0c2e\u0c3e\u0c1f\u0c32\u0c4d\u0c32\u0c4b \u0c1a\u0c46\u0c2a\u0c4d\u0c2a\u0c02\u0c21\u0c3f.", "\u0c2c\u0c38\u0c4d\u0c38\u0c41 \u0c05\u0c15\u0c38\u0c4d\u0c2e\u0c3e\u0c24\u0c4d\u0c24\u0c41\u0c17\u0c3e \u0c06\u0c17\u0c3f\u0c28\u0c2a\u0c4d\u0c2a\u0c41\u0c21\u0c41 \u0c2a\u0c4d\u0c30\u0c2f\u0c3e\u0c23\u0c3f\u0c15\u0c41\u0c32\u0c41 \u0c0e\u0c02\u0c26\u0c41\u0c15\u0c41 \u0c2e\u0c41\u0c02\u0c26\u0c41\u0c15\u0c41 \u0c35\u0c3e\u0c32\u0c41\u0c24\u0c3e\u0c30\u0c41?", "2 \u0c15\u0c3f\u0c32\u0c4b\u0c32 \u0c26\u0c4d\u0c30\u0c35\u0c4d\u0c2f\u0c30\u0c3e\u0c36\u0c3f \u0c09\u0c28\u0c4d\u0c28 \u0c35\u0c38\u0c4d\u0c24\u0c41\u0c35\u0c41\u0c2a\u0c48 10 \u0c28\u0c4d\u0c2f\u0c42\u0c1f\u0c28\u0c4d\u0c32 \u0c28\u0c3f\u0c15\u0c30 \u0c2c\u0c32\u0c02 \u0c2a\u0c28\u0c3f\u0c1a\u0c47\u0c38\u0c4d\u0c24\u0c47 \u0c26\u0c3e\u0c28\u0c3f \u0c24\u0c4d\u0c35\u0c30\u0c23\u0c02 \u0c0e\u0c02\u0c24?", "\u0c28\u0c4d\u0c2f\u0c42\u0c1f\u0c28\u0c4d \u0c2e\u0c42\u0c21\u0c35 \u0c17\u0c2e\u0c28 \u0c28\u0c3f\u0c2f\u0c2e\u0c3e\u0c28\u0c3f\u0c15\u0c3f \u0c30\u0c4b\u0c1c\u0c41\u0c35\u0c3e\u0c30\u0c40 \u0c1c\u0c40\u0c35\u0c3f\u0c24\u0c02\u0c32\u0c4b \u0c12\u0c15 \u0c09\u0c26\u0c3e\u0c39\u0c30\u0c23 \u0c1a\u0c46\u0c2a\u0c4d\u0c2a\u0c02\u0c21\u0c3f.", "\u0c2c\u0c32\u0c02 \u0c2e\u0c3e\u0c30\u0c15\u0c41\u0c02\u0c21\u0c3e \u0c26\u0c4d\u0c30\u0c35\u0c4d\u0c2f\u0c30\u0c3e\u0c36\u0c3f \u0c30\u0c46\u0c1f\u0c4d\u0c1f\u0c3f\u0c02\u0c2a\u0c48\u0c24\u0c47 \u0c24\u0c4d\u0c35\u0c30\u0c23\u0c02 \u0c0e\u0c32\u0c3e \u0c2e\u0c3e\u0c30\u0c41\u0c24\u0c41\u0c02\u0c26\u0c3f?"]};
 // Standalone sample only. No credentials, remote requests or real student files.
 const storeName = "sankalp-physics-demo-v1";
 const now = () => Math.floor(Date.now() / 1000);
@@ -599,7 +651,7 @@ function fresh() {
   }));
   return {
     demo: true,
-    timer: { end: created + 1500, nudges: 0, returns: 0 },
+    timer: { end: created + 1500, nudges: 0, returns: 0, recoveries: 0 },
     sheet: {
       created,
       questions,
@@ -632,17 +684,37 @@ function persist() {
 persist();
 async function request(path, body) {
   local = latest() || local;
-  const s = local.sheet;
   if (path === "sample") local = fresh();
+  const s = local.sheet, clock = local.timer;
+  local.practice = true;
+  clock.recoveries ??= 0;
+  if (body?.key && body.key !== s.key) throw Error("Your question changed. Try again.");
+  if (path === "prefer") s.preferred = body.tip;
+  if (path === "practice") {
+    if (clock.end <= now()) throw Error("Start a new sample for another sprint.");
+    clock.nudges++;
+    if (body.choice === "return") {
+      clock.returns++;
+      clock.pending = true;
+      clock.requested = now();
+      clock.recovery = null;
+    }
+  }
   if (path === "coach") {
     s.coach = body.coach;
     s.greeting = sampleData.coaches[s.coach];
   }
-  if (path === "tip") return { tip: sampleData.tips[body.tip] };
+  if (path === "tip") return { tip: body.tip === "translate"
+    ? sampleData.telugu[s.done] : sampleData.tips[body.tip] };
   if (path === "save") {
     if (body.key !== s.key || !s.next)
       throw Error("Question changed. Please review the latest sheet.");
     s.questions[s.done++].answer = body.answer.trim();
+    if (clock.pending && clock.end >= now()) {
+      clock.recovery = Math.max(0, now() - clock.requested);
+      clock.recoveries++;
+      clock.pending = false;
+    }
     s.first ??= Math.max(0, now() - s.created);
     s.next = s.questions[s.done]?.prompt || "";
     s.key = s.key.split("-")[0] + "-" + s.done;
@@ -658,6 +730,12 @@ function download(e) {
     "SankalpFocus · Sample worksheet · Ungraded",
     s.done + "/" + s.total + " saved",
   ];
+  if (local.timer.nudges)
+    lines.push("Practice nudges · " + local.timer.nudges +
+      " · Return requests · " + local.timer.returns +
+      " · Returns followed by a save · " + local.timer.recoveries);
+  if (local.timer.recovery != null)
+    lines.push("Last return to save · " + local.timer.recovery + "s");
   s.questions.forEach((q, i) => {
     lines.push(
       "## " + (i + 1) + ". " + q.prompt,
@@ -711,8 +789,10 @@ function tick() {
         ? "Focus sprint"
         : "Sprint finished";
   el("metrics").textContent =
-    timer?.recovery != null
-      ? "Return to next save · " + timer.recovery + "s"
+    timer?.pending && left
+      ? "Back on task · Save an answer to see your time"
+      : timer?.recovery != null
+      ? "Return to save · " + timer.recovery + "s · " + timer.recoveries + " completed"
       : timer
         ? timer.nudges + " nudges   ·   " + timer.returns + " return requests"
         : "Start a sprint in Telegram";
@@ -741,7 +821,7 @@ function editor(preview) {
   review = preview;
   input.readOnly = review;
   el("save").disabled = busy || !input.value.trim();
-  el("save").textContent = review ? "Confirm & save ✓" : "Review answer →";
+  el("save").textContent = review ? "Confirm & save ✓" : "Review answer";
   el("voiceLabel").textContent = review
     ? "Edit answer"
     : demo
@@ -769,7 +849,13 @@ function render(response) {
   el("coach").value = sheet.coach;
   el("greeting").textContent = sheet.greeting;
   el("english").textContent = english[sheet.coach];
+  renderChoice();
   if (!changed) return;
+  if (el("interruption").open) el("interruption").close("stale");
+  el("nudge").hidden = !Boolean(response.practice && sheet.next);
+  currentTip = "";
+  hintSerial++;
+  el("remember").hidden = true;
   if (el("mic").open) {
     el("mic").close();
     toast("The question changed. Recording cancelled.");
@@ -795,6 +881,7 @@ function render(response) {
   el("finish").hidden = Boolean(sheet.next);
   el("tools").hidden = true;
   el("rescue").setAttribute("aria-expanded", "false");
+  el("rescue").querySelector("span").textContent = "+";
   el("tip").textContent = "";
   el("first").textContent =
     sheet.first === null
@@ -832,19 +919,61 @@ el("coach").onchange = (e) => sync("coach", { coach: e.target.value });
 el("rescue").onclick = () => {
   el("tools").hidden = !el("tools").hidden;
   el("rescue").setAttribute("aria-expanded", String(!el("tools").hidden));
+  el("rescue").querySelector("span").textContent = el("tools").hidden ? "+" : "−";
 };
-document.querySelectorAll("[data-tip]").forEach(
-  (b) =>
-    (b.onclick = async () => {
-      try {
-        el("tip").textContent = (
-          await request("tip", { tip: b.dataset.tip })
-        ).tip;
-      } catch {
-        toast("Reconnect to the dashboard and try again.");
-      }
-    }),
-);
+let currentTip = "", hintSerial = 0;
+const tipButtons = Array.from(document.querySelectorAll("[data-tip]"));
+function renderChoice() {
+  el("remembered").hidden = !sheet.preferred;
+  el("remember").hidden = !currentTip || sheet.preferred === currentTip;
+  const panel = document.querySelector(".choices");
+  const first = tipButtons.find(b => b.dataset.tip === sheet.preferred);
+  if (panel.dataset.choice !== (sheet.preferred || "")) {
+    panel.dataset.choice = sheet.preferred || "";
+    panel.replaceChildren(...tipButtons);
+    if (first) panel.prepend(first);
+  }
+}
+tipButtons.forEach((b) => {
+  b.onclick = async () => {
+    const key = sheet.key, order = ++hintSerial;
+    const tip = b.dataset.tip;
+    currentTip = "";
+    renderChoice();
+    el("tip").textContent = "Finding a starting point…";
+    try {
+      const result = await request("tip", {tip, key});
+      if (key !== sheet.key || order !== hintSerial) return;
+      currentTip = tip;
+      el("tip").lang = tip === "translate" ? "te" : "en";
+      el("tip").textContent = result.tip;
+      renderChoice();
+    } catch (err) {
+      if (order === hintSerial) el("tip").textContent = err.message;
+    }
+  };
+});
+el("remember").onclick = () => {
+  if (currentTip) sync("prefer", {key: sheet.key, tip: currentTip}, "Saved for next time.");
+};
+el("forget").onclick = () => sync("prefer", {key: sheet.key, tip: ""}, "Preference cleared.");
+el("nudge").onclick = () => {
+  if (!timer || timer.end <= Date.now()/1000) return toast("Start a new sample to try a nudge.");
+  const modal = el("interruption");
+  modal.returnValue = "ignore";
+  modal.dataset.question = sheet.key;
+  el("resume-at").textContent = "Waiting for you · " + sheet.next;
+  modal.showModal();
+};
+el("interruption").onclose = async (e) => {
+  const choice = e.target.returnValue;
+  const key = e.target.dataset.question;
+  if (choice === "stale" || key !== sheet.key) return;
+  const msg = choice === "return" ? "You’re back. Confirm an answer to finish the return."
+    : choice === "study" ? "Lesson marked as study." : "Nudge dismissed.";
+  await sync("practice", {choice, key}, msg);
+  if (choice === "return" && key === sheet.key) input.focus();
+};
 input.oninput = () => editor(false);
 el("save").onclick = () => {
   if (!review) return editor(true);

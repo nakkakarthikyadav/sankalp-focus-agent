@@ -480,6 +480,7 @@ def sheet_report(report):
     recovery = report.get("recovery_seconds")
     outcome = f"\nReturn request → next saved answer in {recovery}s" if recovery is not None else ""
     if report.get("sheet_id"):
+        outcome = f"\nReturns followed by a save: {report.get('recoveries', 0)}" + outcome
         data = study.current(ALLOWED_USER_ID)
         if data and data["id"] == report["sheet_id"]:
             return (
