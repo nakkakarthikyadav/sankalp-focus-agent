@@ -29,6 +29,7 @@ def exercise(server):
         with wave.open(io.BytesIO(request.content[start:])) as wav:
             assert wav.getframerate() == 16000 and wav.getnchannels() == 1
             assert 4000 <= wav.getnframes() <= 480000
+            assert any(wav.readframes(wav.getnframes())), "Unexpected silence"
             uploads.append(wav.getnframes())
         return httpx.Response(200, json={"transcript": "జడత్వం means inertia."})
 
@@ -40,17 +41,53 @@ def exercise(server):
         )
         context = browser.new_context(permissions=["microphone"])
         page = context.new_page()
-        page.set_default_timeout(7000)
+        page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(server.url)
         page.fill("#answer", "My draft.")
+        # Denial must leave the typed draft intact with no requests to Sarvam.
+        page.evaluate("""() => {
+          window.originalCapture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+          navigator.mediaDevices.getUserMedia = async () => {
+            throw new DOMException('Synthetic denial', 'NotAllowedError');
+          };
+        }""")
+        page.click("#voice")
+        page.click("#record")
+        expect(page.locator("#mic-info")).to_contain_text("Microphone unavailable")
+        page.click("#discard")
+        assert not uploads and page.input_value("#answer") == "My draft."
+        # CI machines may have no audio service. Supply only the MediaStream
+        # here. The browser's MediaRecorder, audio decoder and network are real.
+        page.evaluate(
+            """useWebAudio => {
+          const source = useWebAudio ? async () => {
+            const context = new AudioContext({sampleRate: 48000});
+            await context.resume();
+            const dest = context.createMediaStreamDestination();
+            const tone = context.createOscillator();
+            tone.frequency.value = 400;
+            tone.connect(dest);
+            tone.start();
+            window.testAudio = { context, dest, tone };
+            return dest.stream;
+          } : window.originalCapture;
+          navigator.mediaDevices.getUserMedia = async options => {
+            const stream = await source(options);
+            window.lastTrack = stream.getAudioTracks()[0];
+            return stream;
+          };
+        }""",
+            os.name == "nt" or os.getenv("TEST_WEB_AUDIO") == "1",
+        )
         page.click("#voice")
         page.click("#record")
         page.wait_for_selector("#record.active")
         page.wait_for_timeout(960)
         page.click("#record")
         page.wait_for_selector("#transcribe")
+        assert page.evaluate("window.lastTrack.readyState") == "ended"
         assert not uploads
         page.click("#discard")
         assert page.input_value("#answer") == "My draft."
@@ -76,10 +113,11 @@ def exercise(server):
         study.change(1, data["key"], "Saved in chat")
         page.wait_for_selector("#mic", state="hidden")
         assert len(uploads) == 1
+        page.wait_for_function("() => window.lastTrack.readyState === 'ended'")
         assert not errors, errors
         browser.close()
         print(
-            "PASS: capture, cancel, preview, PCM conversion, SDK, review, save and cross-device cancellation"
+            "PASS: microphone denial, capture, cancel, preview, PCM conversion, SDK, review, save and cross-device cancellation"
         )
 
 
